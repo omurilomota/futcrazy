@@ -11,7 +11,7 @@ repositório).
 | Todos os sons (`assets/audio/*.wav`) | síntese por `tools/gen_audio.py` | mesma do repositório | não |
 | Tipografia da interface | fonte de fallback embutida na engine Godot, deformada em tempo de execução por `FontVariation` (peso e espaçamento) | OFL (embutida na engine) | não |
 | Ícone (`icon.svg`) | desenhado no próprio projeto | mesma do repositório | não |
-| Engine | Godot 4.6 | MIT | não (não redistribuímos binários da engine) |
+| Engine | Godot 4.7 | MIT | não (não redistribuímos binários da engine) |
 
 Os `.wav` e os `.glb` são artefatos reproduzíveis: qualquer pessoa regenera com
 `python3 tools/gen_audio.py` (síntese com semente fixa; o ruído pode variar entre versões do

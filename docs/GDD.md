@@ -10,8 +10,8 @@ trombadas, animações desajeitadas e situações inesperadas são features.
 
 | Decisão | Escolha | Motivo |
 | --- | --- | --- |
-| Câmera | arcade lateral fixa; aberta no campo todo | leitura imediata da física, sem custo de câmera |
-| Controle | física livre: impulso, torque, cambaleio, stun | o corpo é a piada |
+| Câmera | arcade lateral com follow suave; **isométrica** no campo todo | leitura imediata da física no arcade e noção de espaço no 5x5 |
+| Controle | física livre: impulso, torque e três níveis de impacto | o corpo é a piada, não a punição |
 | Adversário | bot simples; 2P local; time no campo todo | testável sozinho, sem netcode |
 | Visual 3D | low-poly cartunesco com primitivas e GLB do próprio projeto | sem pipeline de modelagem externa |
 | Visual 2D | cartaz de várzea + transmissão de TV, tudo por código | identidade própria sem asset de UI |
@@ -40,20 +40,24 @@ Direção: **futebol de várzea + transmissão esportiva + cartaz de campeonato 
 
 | Modo | Campo | Times | Controle |
 | --- | --- | --- | --- |
-| **1 x BOT** | 16 m, câmera fixa | 1 x 1 | você x bot |
-| **2 JOGADORES** | 16 m, câmera fixa | 1 x 1 | teclado compartilhado |
-| **CAMPO TODO** | 24 m, câmera aberta | 5 x 5 com goleiros | você + 4 bots x 5 bots |
+| **1 x BOT** | 21 m, câmera lateral com follow | 1 x 1 | você x bot |
+| **2 JOGADORES** | 21 m, câmera lateral com follow | 1 x 1 | teclado compartilhado |
+| **CAMPO TODO** | 26 x 16 m, **câmera isométrica** | 5 x 5 com goleiros | você + 4 bots x 5 bots |
 
 No campo todo, o humano controla sempre o jogador de linha azul mais perto da bola
 (seta amarela), com troca automática e histerese de 1,4 m + cooldown de 0,6 s. Os bots
-restantes mantêm formação deslocada pela bola; o mais próximo da bola persegue.
+restantes mantêm formação em XZ deslocada pela bola: o mais próximo persegue, o segundo
+dá apoio e os outros cobrem a formação. A IA evita se empilhar (separação mínima).
+
+O 5x5 é um campo bidimensional de verdade: X é o comprimento (gols em ±13 m), Z é a
+profundidade (laterais em ±8 m) e Y é altura. Diagonal não é mais rápida que eixo puro.
 
 ## Core loop
 
 1. Partida de 2 minutos (1 ou 3 nas opções), gol em qualquer lado, kickoff com contagem.
 2. Correr, pular, chutar, dar carrinho. Tudo por física: chutar forte empurra quem chutou.
-3. A cada 10–16 s um evento é avisado (`PREPARE-SE`) e ativado por ~10 s.
-4. Combos (35%) fazem dois eventos ao mesmo tempo; o evento continua valendo após o gol.
+3. A cada 8–12 s um evento é avisado (`PREPARE-SE`, 1,8 s) e ativado por 8–10 s.
+4. Combos (30%) fazem dois eventos ao mesmo tempo; o evento continua valendo após o gol.
 5. Gol → placar, flash, tremor, kickoff. Fim do tempo → tela de resultado com estatísticas,
    revanche e volta ao menu.
 
@@ -85,24 +89,37 @@ estava (sem loop de tensão). Nenhuma tela sobrepõe a outra: cada `_open()` esc
 
 - **Legibilidade**: evento sempre anunciado antes de mudar as regras.
 - **Independência**: cada evento liga/desliga só o seu efeito (modificadores por id).
-- **Controle apesar do caos**: stun curto e volta de pé garantida.
+- **Controle apesar do caos**: impacto comum cambaleia, impacto forte desequilibra e só a
+  colisão violenta derruba; queda completa tem teto de 1,35 s e levantada física.
 - **Física como piada**: nada de ragdoll permanente.
+- **Transmissão com personalidade**: o banner diz a regra, o EventFeed comenta o lance.
 - **Personalidade**: a interface deve ser reconhecível sem ler o nome do jogo.
 
 ## Sistemas
 
-- Física 2.5D: corpos rígidos 3D com Z travado e rotação livre só no plano da tela.
-- Jogador: caixa + esfera de cabeça, centro de massa baixo, torque de reequilíbrio,
-  chute com recuo, carrinho com janela de acerto, stun com flail e "levantar com pulinho".
+- Física em dois planos: corpos rígidos 3D; o arcade trava Z e a inclinação lateral, o 5x5
+  libera Z e a inclinação em X e Z (mantendo o yaw travado para o corpo não girar à toa).
+- Jogador: caixa + esfera de cabeça, centro de massa baixo, torque de reequilíbrio em 3D,
+  chute com recuo, carrinho com janela de acerto. Estados de impacto:
+  `WOBBLE` (0,4 s, controle a 80%), `OFF_BALANCE` (0,6 s, controle a 40%, sem chute),
+  `DOWN` (até 1,35 s, flail + levantada por impulso de quadril). Uma válvula de escape
+  (`_emergency_recover`) existe só para corpo preso; a recuperação normal é sempre física.
 - Papéis: `field` (linha) e `gk` (goleiro, boné amarelo, sempre corta para frente).
 - Entrada: ações no `InputMap` (`p1_*`, `p2_*`) definidas pelo gerenciador central; no 1P as
   setas também controlam o P1. Remapeamento com validação de conflito e teclas reservadas.
 - Bola: bounce 0.62, limite de 36 m/s, squash, rastro acima de 13 m/s.
-- Goleiro: fica na linha, sai até 1,3 m na direção da bola, pula em bola alta e dá
-  carrinho quando a bola chega rápida.
-- Bots: perseguidor + formação; três níveis de dificuldade (perseguição, carrinho e
-  frequência de trapalhadas).
-- Eventos: `EventManager` com aviso, ativação, duração, combos, limpeza e fichas no HUD.
+- Goleiro: cobre a boca do gol em X e Z, sai até 1,3 m na direção da bola, pula em bola
+  alta e dá carrinho quando ela chega rápida.
+- Bots: perseguição (só o mais perto), apoio (o segundo), formação deslocada, separação e
+  três níveis de dificuldade. O alvo de cada bot aparece no overlay de debug (F3).
+- Câmera: arcade ortográfica lateral com dead zone de 0,8 m e follow limitado a 2,6 m;
+  5x5 ortográfica isométrica (yaw 30°, inclinação 40°), enquadrando o campo inteiro com
+  follow discreto. O tamanho é calculado pelo retângulo projetado.
+- Eventos: `EventManager` com aviso, ativação, duração (8–10 s), combos (máx. 2),
+  anti-repetição dos 3 últimos, limpeza e fichas no HUD.
+- EventFeed: cartões laterais com cabeçalho de transmissão, título e comentário; também
+  recebe lances espontâneos detectados de verdade (`NA TRAVE!`, `QUE PANCADA!`, defesa do
+  goleiro, gol de longe, lateral), com cooldown por tipo e no máximo 3 na tela.
 - Estádio: gramado listrado, linhas/áreas/círculo central, traves colidíveis, rede,
   arquibancada, torcida em MultiMesh, placas, torres de luz e painel com a marca do jogo.
 - Áudio: pool de efeitos no bus `SFX`, torcida no bus `Ambience`, intensidade dinâmica e
@@ -114,8 +131,10 @@ estava (sem loop de tensão). Nenhuma tela sobrepõe a outra: cada `_open()` esc
 ## Regras de borda
 
 - Carrinho não atinge companheiro de time (exceto na briga generalizada).
-- Bola fora: volta como lateral perto de onde saiu; bola parada sem ninguém por 6 s
-  volta ao centro.
+- Bola fora: volta como lateral perto de onde saiu (no 5x5 pode sair pela linha de fundo
+  ou pela lateral e volta pelo lado correspondente); bola parada sem ninguém por 6 s volta
+  ao centro.
+- Gol: só conta dentro da boca do gol (|z| ≤ `Cfg.goal_half_w`); fora dela é lateral.
 - Evento ativo não é cancelado no gol; só é limpo ao acabar o tempo, reiniciar ou sair.
 - Nenhum evento pode deixar modificador ou estado global residual (testado em `--smoke-ui`).
 
@@ -123,6 +142,8 @@ estava (sem loop de tensão). Nenhuma tela sobrepõe a outra: cada `_open()` esc
 
 Multiplayer online, goleiros controláveis, ragdoll real (`PhysicalBoneSimulator3D`),
 seleção de eventos individuais, placar persistente entre sessões, presets de exportação.
+Propostas de evento que exigem suporte a múltiplas bolas (bola gêmea, chuva de bolas) e
+árbitro invasor ficam fora desta versão: o `game.gd` e a IA assumem uma bola só.
 
 ## Roadmap
 
@@ -131,6 +152,11 @@ seleção de eventos individuais, placar persistente entre sessões, presets de 
 3. **0.3 — Campo todo** ✅: 5x5 com goleiros, formação, troca de jogador, correções.
 4. **0.4 — Identidade** ✅: UI própria, menu/modos/opções/controles/pausa/resultado,
    configurações persistentes, HUD de transmissão, correção do vazamento de áudio, CI.
-5. **0.5 — Corpo**: humanoide articulado no Blender + ragdoll real, como protótipo isolado.
-6. **0.6 — Mais caos**: eventos por time, modos extras (primeiro a 5), seleção de eventos.
-7. **1.0 — Produto**: progressão, online, ranking, presets de exportação.
+5. **0.5 — Corpo e espaço** ✅: três níveis de impacto com levantada física, arcade de 21 m
+   com follow, 5x5 isométrico bidimensional (movimento, formação, IA, goleiro, bola, gols e
+   laterais em XZ), cadência de eventos, EventFeed e três eventos novos.
+6. **0.6 — Corpo articulado**: humanoide no Blender + ragdoll real como protótipo isolado
+   (`scenes/dev/`), antes de qualquer substituição do corpo atual.
+7. **0.7 — Mais caos**: eventos por time, modos extras (primeiro a 5), seleção de eventos,
+   múltiplas bolas.
+8. **1.0 — Produto**: progressão, online, ranking, presets de exportação.

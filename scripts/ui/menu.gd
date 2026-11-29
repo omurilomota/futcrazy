@@ -39,8 +39,8 @@ const MODES := [
 		"id": 3,
 		"num": "03",
 		"name": "CAMPO TODO",
-		"line": "5 x 5 com goleiros e formação.",
-		"feat": "GOLEIROS · FORMAÇÃO · TROCA",
+		"line": "5 x 5 em campo largo com câmera isométrica.",
+		"feat": "ISOMÉTRICO · GOLEIROS · FORMAÇÃO",
 		"meta": "5 x 5",
 		"dots": 5,
 		"accent": UiTheme.YELLOW,
@@ -159,6 +159,7 @@ func show_results(data: Dictionary) -> void:
 		["CHUTES", int(stats.get("kicks", 0))],
 		["CARRINHOS", int(stats.get("tackles", 0))],
 		["PANCADAS", int(stats.get("hits", 0))],
+		["QUEDAS", int(stats.get("falls", 0))],
 	]:
 		_result_stats.add_child(_stat_row(String(row[0]), int(row[1])))
 	_open("results")
@@ -856,8 +857,14 @@ func _build_bind_column(parent: HBoxContainer, title_text: String, accent: Color
 	head.add_child(UiTheme.title(title_text, 24, UiTheme.CREAM))
 	v.add_child(UiTheme.rule(UiTheme.CREAM_DIM.darkened(0.55), 1))
 
-	for action in ["left", "right", "jump", "kick", "tackle"]:
+	var actions := ["left", "right", "jump", "kick", "tackle"]
+	if prefix == "p1":
+		# só o P1 tem profundidade: o 5x5 tem um humano por partida
+		actions = ["left", "right", "up", "down", "jump", "kick", "tackle"]
+	for action in actions:
 		var full := "%s_%s" % [prefix, action]
+		if not Settings.DEFAULT_BINDINGS.has(full):
+			continue
 		var row := _hbox(12)
 		v.add_child(row)
 		var l := UiTheme.label(String(Settings.ACTION_LABELS[action]), 14, UiTheme.CREAM_DIM, 1.2, 0.3)

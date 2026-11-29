@@ -16,23 +16,28 @@ signal changed(key: String, value: Variant)
 signal bindings_changed
 
 const CONFIG_PATH := "user://futcrazy.cfg"
-const GAME_VERSION := "0.4.0"
-const CONFIG_VERSION := 2
+const GAME_VERSION := "0.5.0"
+## 3: entram as ações de profundidade (p1_up/p1_down) e PULAR sai de W para E.
+const CONFIG_VERSION := 3
 
 const BUS_SFX := "SFX"
 const BUS_AMBIENCE := "Ambience"
 
 ## Acoes de jogo remapeaveis. Pausa e reinicio ficam fixos (ESC / R) e aparecem
 ## na tela de controles como referencia.
+## `up`/`down` só existem para o P1: o único modo bidimensional (5x5) tem um
+## humano por partida. O arcade ignora a profundidade, então A/D bastam lá.
 const ACTIONS := [
-	"p1_left", "p1_right", "p1_jump", "p1_kick", "p1_tackle",
+	"p1_left", "p1_right", "p1_up", "p1_down", "p1_jump", "p1_kick", "p1_tackle",
 	"p2_left", "p2_right", "p2_jump", "p2_kick", "p2_tackle",
 ]
 
 const DEFAULT_BINDINGS := {
 	"p1_left": KEY_A,
 	"p1_right": KEY_D,
-	"p1_jump": KEY_W,
+	"p1_up": KEY_W,
+	"p1_down": KEY_S,
+	"p1_jump": KEY_E,
 	"p1_kick": KEY_SPACE,
 	"p1_tackle": KEY_SHIFT,
 	"p2_left": KEY_LEFT,
@@ -45,6 +50,8 @@ const DEFAULT_BINDINGS := {
 const ACTION_LABELS := {
 	"left": "MOVER ESQUERDA",
 	"right": "MOVER DIREITA",
+	"up": "IR PARA LONGE",
+	"down": "IR PARA PERTO",
 	"jump": "PULAR",
 	"kick": "CHUTAR",
 	"tackle": "CARRINHO",
@@ -75,7 +82,7 @@ const DEFAULTS := {
 
 ## Multiplicador de intervalo entre eventos por indice de ritmo (0 raro, 1 normal, 2 caos).
 const EVENT_RATE_SCALE := [1.7, 1.0, 0.55]
-const EVENT_RATE_COMBO := [0.15, 0.35, 0.6]
+const EVENT_RATE_COMBO := [0.15, 0.30, 0.6]
 const MATCH_TIME_CHOICES := [60.0, 120.0, 180.0]
 const BOT_DIFFICULTY_NAMES := ["TRANQUILO", "NORMAL", "MALVADO"]
 
@@ -225,6 +232,13 @@ func load_settings() -> void:
 		var k: int = int(cf.get_value("keys", action, DEFAULT_BINDINGS[action]))
 		bindings[action] = k if k != KEY_NONE else DEFAULT_BINDINGS[action]
 
+	# Configuração antiga não tem as teclas de profundidade e pode manter PULAR
+	# em W (que agora significa "ir para longe"). Voltar ao padrão evita duas
+	# ações na mesma tecla no 5x5.
+	if int(cf.get_value("meta", "version", 0)) < CONFIG_VERSION:
+		bindings = DEFAULT_BINDINGS.duplicate(true)
+		save_settings()
+
 
 func _numeric_pair(a: Variant, b: Variant) -> bool:
 	var ta := typeof(a)
@@ -320,7 +334,8 @@ func apply_input_map(two_player: bool) -> void:
 		var aliases := [
 			["p1_left", KEY_LEFT],
 			["p1_right", KEY_RIGHT],
-			["p1_jump", KEY_UP],
+			["p1_up", KEY_UP],
+			["p1_down", KEY_DOWN],
 			["p1_kick", KEY_KP_ENTER],
 		]
 		for pair in aliases:

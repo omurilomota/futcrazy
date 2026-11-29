@@ -7,6 +7,8 @@ extends CanvasLayer
 ## Todo o desenho e chapado, com a paleta do jogo (UiTheme).
 
 var root: Control
+## Notificações laterais (independentes do banner de evento).
+var feed: EventFeed
 var mode_label: Label
 var hint: Label
 var message: Label
@@ -46,6 +48,10 @@ func _ready() -> void:
 	_build_mode_chip()
 	_build_chips()
 	_build_hint()
+
+	feed = EventFeed.new()
+	feed.name = "EventFeed"
+	root.add_child(feed)
 
 	_flash = ColorRect.new()
 	_flash.color = Color(1.0, 1.0, 1.0, 0.0)

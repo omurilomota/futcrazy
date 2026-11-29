@@ -2,7 +2,8 @@
 class_name Ball
 extends RigidBody3D
 
-## Bola de futebol com física 2.5D (Z travado, rotação só no plano da tela).
+## Bola de futebol com física 2.5D por padrão (Z travado, rolagem só no plano da tela).
+## No 5x5 o Z é destravado em set_field_mode() e ela rola pelo campo todo.
 ## Eventos alteram a bola via add_modifier()/remove_modifier().
 
 const MIN_RADIUS := 0.32
@@ -50,6 +51,22 @@ func setup(g: Node) -> void:
 	_build_visuals()
 	_refresh()
 	body_entered.connect(_on_body_entered)
+
+
+## Arcade: a bola só rola na horizontal (eixo X) e nunca sai do plano da tela.
+## 5x5: rola em qualquer direção do gramado (XZ) — trava só o giro em Y.
+func set_field_mode(enabled: bool) -> void:
+	axis_lock_linear_z = not enabled
+	axis_lock_angular_x = not enabled
+	axis_lock_angular_y = true
+	if not enabled:
+		var v := linear_velocity
+		v.z = 0.0
+		linear_velocity = v
+		var w := angular_velocity
+		w.x = 0.0
+		angular_velocity = w
+		global_position.z = 0.0
 
 
 func _build_visuals() -> void:
@@ -132,6 +149,9 @@ func _on_body_entered(body: Node) -> void:
 	var sp := linear_velocity.length()
 	if sp > 5.0:
 		squash(clampf(sp / 45.0, 0.05, 0.25))
+	# trave: o estádio nomeia as traves para a transmissão poder gritar "NA TRAVE!"
+	if sp > 7.0 and body is StaticBody3D and body.name.begins_with("Post") and game != null and game.has_method("on_post_hit"):
+		game.on_post_hit(global_position)
 	if sp > 7.0 and _sfx_cd <= 0.0 and game != null and game.has_method("sfx_play"):
 		_sfx_cd = 0.09
 		var vol := lerpf(-18.0, -4.0, clampf(sp / 28.0, 0.0, 1.0))

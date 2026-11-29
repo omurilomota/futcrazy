@@ -5,8 +5,8 @@ caminhos abaixo foram executados neste repositório.
 
 ## 1. Requisitos
 
-- **Godot 4.6** (o projeto foi verificado em `4.6.3.stable.official`). `godot --version`
-  deve responder `4.6.x`.
+- **Godot 4.7** (o projeto foi verificado em `4.7.2.stable.official`). `godot --version`
+  deve responder `4.7.x`. O CI instala a mesma versão.
 - Nada além disso: sem plugins, sem addons, sem dependência externa em tempo de execução.
 - Python 3 é opcional, só para regerar áudio (`tools/gen_audio.py`) e modelos
   (`tools/blender/`).
@@ -84,10 +84,16 @@ Fluxo normal, com o jogo rodando (`F5`):
    criados, o estádio montado e o `Hud`/`Menu`. Selecione um jogador e veja no Inspector
    `linear_velocity`, `stun_left`, `modifiers`, `is_human`, `role`.
 2. **Breakpoints**: clique na margem do script. Pontos úteis:
-   - `game.gd` → `start_match()`, `_on_goal()`, `_end_match()`, `_pause()`
-   - `player.gd` → `_kick()`, `_check_hits()`, `_stand_up()`
+   - `game.gd` → `start_match()`, `_apply_layout()`, `_on_goal()`, `_end_match()`, `_pause()`
+   - `player.gd` → `_kick()`, `_check_hits()`, `impact()`, `_balance()`, `_stand_up()`
    - `event_manager.gd` → `_activate()`, `_deactivate()`
    - `settings.gd` → `set_value()`
+
+   Para ver o estado interno sem breakpoint, aperte **F3** no jogo (overlay de diagnóstico).
+   Ele desenha as vagas de formação, o alvo e a intenção de cada bot, o estado físico
+   (`EM PÉ` / `CAMBALEANDO` / `DESEQUILIBRADO` / `CAÍDO`), os vetores de velocidade, os
+   limites do gramado, o vento/inclinação e a janela de eventos. Também pode nascer ligado
+   com `godot --path . -- --debug`.
 3. **Colisões**: Depurador → *Visible Collision Shapes*. Mostra as caixas dos jogadores, a
    esfera da bola, traves e chão.
 4. **Monitores** (Depurador → *Monitors*): FPS, objetos, nós, memória. Útil no 5x5 com
@@ -106,14 +112,24 @@ Fluxo normal, com o jogo rodando (`F5`):
 
 - **Estádio procedural**: a geometria só existe em tempo de execução. No editor você vê os
   nós, não o gramado completo. Rode `F5` e use a árvore remota.
-- **`Cfg.field_half` é estático e muda por modo.** `_apply_layout()` troca o valor e remonta
-  o estádio (`stadium.clear()` + `stadium.build()`). Se mexer em medidas, lembre disso.
+- **`Cfg` é estático e muda por modo.** `_apply_layout()` chama `Cfg.configure()` com o
+  comprimento, a largura e a boca do gol do modo e remonta o estádio (`clear()` + `build()`).
+  `Cfg.field_half_z > 0` significa "campo bidimensional" (5x5); zero é o arcade 2.5D.
+- **Câmera**: `_setup_camera()` decide projeção/tamanho e `_update_camera()` recalcula a
+  posição a cada frame (follow arcade com dead zone; isométrica com follow discreto no 5x5).
+  O tamanho do 5x5 é calculado pelo retângulo do campo girado pelo yaw — mexer em
+  `Cfg.ISO_*` muda enquadramento, não o campo.
 - **UI é construída em código**, não em `.tscn`. Está em `scripts/ui/`; o tema e a paleta
   ficam em `ui_theme.gd`. Para ver o resultado use a galeria (`F6`) ou `--shot-*`.
 - **Teclas** vivem no `InputMap` e são reconstruídas por `Settings.apply_input_map()`. Não
   leia teclas cruas com `Input.is_physical_key_pressed` no gameplay: use as ações `p1_*`/`p2_*`.
 - **Pausa**: `match_state == "paused"` é o que trava o relógio e os eventos. `ball.freeze` e
   `player.freeze` são restaurados por `_resume()`.
+- **Eventos que mudam o tamanho** (`size`) trocam o colisor em tempo de execução. Combos de
+  gigante/miniaturas durante uma disputa podem gerar sobreposição profunda; por isso
+  `Player._limit_motion()` limita velocidade linear/angular e `_guard_invalid_state()`
+  resgata o corpo para a vaga. Se um jogador "teleportar" num teste, olhe
+  `hard_recoveries` (overlay F3) — deveria ficar em 0 na maior parte das partidas.
 
 ## 6. Autoload
 
@@ -133,9 +149,10 @@ padrão (ou use `RESTAURAR PADRÕES` na tela de opções).
 | Sistema | Arquivo | Comece por |
 | --- | --- | --- |
 | estados da partida, gols, kickoff, pausa, resultado | `scripts/game.gd` | `_physics_process()` e `start_match()` |
-| física e ações do jogador | `scripts/player.gd` | `_move()`, `_kick()`, `_balance()` |
-| bola e modificadores de evento | `scripts/ball.gd` | `_refresh()` |
-| IA de linha e goleiro | `scripts/bot_brain.gd` | `_think_field()`, `_think_gk()` |
+| modos, tamanho do campo, câmera e formações | `scripts/game.gd` | `_apply_layout()`, `_setup_camera()`, `_slots()` |
+| física, estados de impacto e ações do jogador | `scripts/player.gd` | `impact()`, `_balance()`, `_move()`, `_kick()` |
+| bola e modificadores de evento | `scripts/ball.gd` | `_refresh()`, `set_field_mode()` |
+| IA de linha, apoio, formação e goleiro | `scripts/bot_brain.gd` | `_think_field()`, `_think_gk()` |
 | aviso → ativação → limpeza de eventos | `scripts/event_manager.gd` | `tick()`, `_activate()` |
 | um evento | `scripts/events/*.gd` | `apply()` / `clear()` |
 | estádio | `scripts/stadium.gd` | `build()` |
@@ -143,6 +160,8 @@ padrão (ou use `RESTAURAR PADRÕES` na tela de opções).
 | configurações | `scripts/settings.gd` | `DEFAULTS`, `apply_*()` |
 | telas | `scripts/ui/menu.gd` | `_build_*()` |
 | HUD | `scripts/ui/hud.gd` | `_build_scoreboard()`, `set_active_events()` |
+| notificações de transmissão | `scripts/ui/event_feed.gd` | `announce()`, `_spawn()` |
+| overlay de diagnóstico | `scripts/ui/debug_overlay.gd` | `_paint()` |
 | identidade visual | `scripts/ui/ui_theme.gd` | constantes de cor e `display_font()` |
 | regras e medidas | `scripts/cfg.gd` | — |
 | efeitos | `scripts/fx.gd` | `dust()`, `trail()` |
@@ -168,20 +187,27 @@ Quem abre/fecha telas é `MenuScreen._open()`; o `game.gd` só reage aos sinais
 
 ```bash
 godot --headless --path . --import
-godot --headless --path . -- --smoke        # arcade: eventos, gol, 2P, tempo ereto
-godot --headless --path . -- --smoke-campo  # 5x5: 10 jogadores, 2 goleiros, gol, evento
-godot --headless --path . -- --smoke-ui     # telas, persistência, teclas, eventos, áudio
+godot --headless --path . -- --smoke        # arcade: 13 eventos, gol, 2P, tempo ereto
+godot --headless --path . -- --smoke-campo  # 5x5: 10 jogadores, goleiros, XZ, câmera, gol
+godot --headless --path . -- --smoke-fisica # 3 níveis de impacto, teto de stun, levantada
+godot --headless --path . -- --smoke-ui     # telas, feed, persistência, teclas, eventos, áudio
 ```
 
 Saída com código 0 = passou; 1 = falhou, com linhas `FALHA: ...`. O `--smoke-ui` percorre os
 fluxos reais (não depende de teclado nem de sorte da física) e é o mais indicado ao mexer em
-UI, opções ou estado da partida.
+UI, opções ou estado da partida. O `--smoke-fisica` usa um boneco isolado para validar
+impacto leve/médio/forte, o teto de queda e a volta a ficar de pé sem teleporte.
+
+O `--smoke-campo` também verifica que o 5x5 é bidimensional: largura jogável, formação com
+pelo menos três faixas em Z, bola andando em profundidade, câmera ortográfica e
+tamanho de enquadramento dentro do razoável.
 
 Capturas (salvam `.preview/preview.png`):
 
 ```bash
 godot --path . -- --shot          # gameplay arcade
-godot --path . -- --shot-campo    # gameplay 5x5
+godot --path . -- --shot-campo    # gameplay 5x5 (isométrico)
+godot --path . -- --shot-feed     # 5x5 com três cartões do EventFeed (revisar notificações)
 godot --path . -- --shot-menu     # menu
 godot --path . -- --shot-modes    # modos
 godot --path . -- --shot-options  # opções
@@ -203,8 +229,8 @@ ffmpeg -loglevel error -i /tmp/clip.avi -vf "select=eq(n\,70)" -frames:v 1 -y .p
 
 ### Adicionar um evento
 
-1. `scripts/events/meu_evento.gd` estendendo `GameEvent`, com `id`, `title`, `color`,
-   `duration`.
+1. `scripts/events/meu_evento.gd` estendendo `GameEvent`, com `id`, `title`, `subtitle`,
+   `color` e `duration` (8–10 s; o gerenciador mantém o ritmo).
 2. `apply()` liga o efeito (`p.add_modifier(id, {...})`, `game.ball.add_modifier(...)`,
    `game.slope = ...`).
 3. `clear()` desliga **só** o que ligou. Se mexeu na dica do HUD, chame `game.restore_hint()`.
@@ -244,6 +270,9 @@ três testes headless. Não commite `.preview/` (já ignorado) nem `export_prese
 
 - A UI é montada em código; não há `.tscn` por tela. Foi uma escolha para os testes headless
   exercitarem as telas reais. Se o `menu.gd` crescer, divida por tela.
-- O ragdoll real (`PhysicalBoneSimulator3D`) não existe: o corpo é caixa rígida.
+- O ragdoll real (`PhysicalBoneSimulator3D`) não existe: o corpo é caixa rígida. Um protótipo
+  de ragdoll deve nascer em `scenes/dev/`, sem tocar no `player.gd` do jogo.
+- Só existe uma bola por partida: eventos de múltiplas bolas (gêmea, chuva) ficaram fora
+  desta versão e exigem mexer no `game.gd` e na IA.
 - Não há presets de exportação no repositório.
 - A licença do repositório ainda está pendente (veja `ASSET_LICENSES.md`).

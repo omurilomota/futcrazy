@@ -81,7 +81,7 @@ godot --headless --path . -- --smoke-campo  # campo todo: 5x5, goleiros, gol
 godot --headless --path . -- --smoke-ui     # telas, persistência, teclas, áudio
 ```
 
-O CI (`.github/workflows/ci.yml`) roda exatamente esses passos na Godot 4.6.3. Se algum
+O CI (`.github/workflows/ci.yml`) roda exatamente esses passos na Godot 4.7.2. Se algum
 teste falhar, corrija a causa — não relaxe a verificação.
 
 Se mexer em `tools/gen_audio.py`, regere e versione os sons:

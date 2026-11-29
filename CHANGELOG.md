@@ -3,6 +3,85 @@
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e
 versionamento semântico.
 
+## [0.5.0] — 2026-11-27
+
+Esta versão é sobre **corpo e espaço**: cair deixa de ser rotina, o arcade ganha campo e o
+5x5 deixa de ser um campo lateral com a câmera inclinada para virar um gramado bidimensional.
+
+### Adicionado
+- **Três níveis de impacto** (`player.gd`): `WOBBLE` (cambaleio, controle a 80%),
+  `OFF_BALANCE` (controle a 40%, sem chute) e `DOWN` (queda completa). Impacto comum não
+derruba mais; só carrinho violento e combinados de evento terminam no chão.
+- **Recuperação física de verdade**: torque de equilíbrio em 3D orientado pelo eixo do corpo,
+  impulso de quadril na levantada e amortecimento separado do yaw. A rotação não é mais
+  reescrita (o antigo "teleporte de pé" sumiu). Uma válvula de escape (`_emergency_recover`)
+só roda em corpo preso ou posição inválida e conta em `hard_recoveries`.
+- **Métricas de física**: `falls`, `down_time`, `uncontrolled_time` e `hard_recoveries` por
+  jogador; `stats["falls"]` na partida e linha `QUEDAS` no resultado.
+- **Arcade de 21 m** (era 16 m) com câmera ortográfica de enquadramento maior, dead zone de
+  0,8 m e follow limitado a 2,6 m — os gols nunca saem da tela.
+- **5x5 bidimensional de verdade**: o corpo e a bola passam a andar no plano **XZ**
+  (`set_field_mode`), o campo tem 26 x 16 m, a boca do gol aumenta para 2,45 m de meia
+  largura e o gol só conta dentro dela. Lateral de fundo e lateral de campo são detectadas
+  e a bola volta pelo lado certo.
+- **Formações em XZ**: goleiro, dois zagueiros em faixas opostas, um meia e um atacante —
+  nada de fila em uma linha. O time adversário espelha X e Z.
+- **IA 2D** (`bot_brain.gd`): perseguição só do mais próximo, apoio do segundo, formação
+  deslocada pela bola, separação entre companheiros (evita aglomeração), aproximação por
+  trás em relação ao próprio gol e goleiro cobrindo a boca do gol em X e Z.
+- **Câmera isométrica ortográfica** no 5x5 (yaw 30°, inclinação 40°), com tamanho calculado
+  pelo retângulo projetado do campo e follow discreto. O painel de marca do estádio não é
+  construído nesse modo (ele flutuava sobre o gramado).
+- **EventFeed** (`scripts/ui/event_feed.gd`): cartões que entram pela direita com cabeçalho
+  `PLANTÃO DO FUTCRAZY` / `ALERTA DE CAOS`, manchete, comentário e barra de vida. Máximo de
+  três na tela, fila de quatro, deduplicação e limpeza no kickoff/menu.
+- **Notificações espontâneas** de lances realmente detectados: `NA TRAVE!` (colisão nomeada
+  nas traves), `QUE PANCADA!`, `ISSO FOI UM CARRINHO?`, `QUE QUEDA!`, `O GOLEIRO ACORDOU!`,
+  `CHUTAÇO!`, `GOL DE VÁRZEA!`/`QUE GOLAÇO!` e `FOI PARA FORA!`, cada um com cooldown.
+- **Três eventos novos**: `GRAMADO ENSABOADO` (atrito e direção), `VENTANIA` (força de vento
+  sorteada na bola e nos jogadores) e `BOLA DE CHUMBO` (massa 3,2x, quase sem quique).
+- **Anti-repetição e cadência**: 8–12 s entre anúncios, 1,8 s de preparação, 8–10 s de efeito,
+  30% de combo (máximo dois simultâneos) e os três últimos eventos fora do sorteio.
+- **Overlay de debug** (`scripts/ui/debug_overlay.gd`) com **F3** ou `--debug`: limites do
+  campo, vaga de formação, alvo/intenção da IA, estado físico, vetores, vento, inclinação e
+  janela de eventos. Nunca aparece para o jogador comum.
+- **`--smoke-fisica`**: valida os três níveis de impacto, o teto de stun, a levantada natural
+  (sem recuperação de emergência) e as travas XZ x 2.5D com um boneco isolado.
+- Verificações novas em `--smoke` (13 eventos, tempo sem controle, arcade sem profundidade),
+  `--smoke-campo` (largura, faixas de formação em Z, bola em Z, câmera e enquadramento) e
+  `--smoke-ui` (5x5 liga XZ, arcade volta ao 2.5D, feed cria e limpa cartões, cadência de
+  eventos, ações de profundidade e combo de dois eventos aplicado e limpo por inteiro).
+
+### Mudado
+- **`PULAR` do P1 passou de `W` para `E`** e entraram as ações `p1_up`/`p1_down` (`W`/`S`)
+  para o 5x5. No modo 1P as setas também movem em XZ. Configurações antigas são migradas
+  (`CONFIG_VERSION` 3).
+- `home_x` virou `home_pos` (Vector3) e o `BotBrain` recebe a vaga como `Vector2` em XZ.
+- Estádio dimensionado por comprimento **e largura**: laterais, círculo central, áreas e
+  bandeirinhas proporcionais ao campo; traves nomeadas (`PostL`/`PostR`/`PostBar`).
+- A duração dos eventos é normalizada pelo gerenciador (8–10 s), sem tocar no valor
+  declarado por cada evento.
+- Projeto, CI e documentação passam a apontar para **Godot 4.7.2** (antes 4.6/4.7 misturados).
+
+### Corrigido
+- **Jogadores nasciam empilhados na origem** antes de qualquer partida: eles se empurravam e
+  empurravam a bola durante o menu. Agora nascem na vaga, congelados.
+- **Corpo podia "dormir"** e ignorar o torque de equilíbrio, congelando no ar depois de um
+  kickoff. Jogadores agora têm `can_sleep = false`.
+- **Gol passando ao lado** da boca do gol contava ponto; agora vira lateral.
+- **Chute e carrinho** usavam só o sinal de X; agora seguem a direção real no plano XZ.
+- **Corpo lançado para fora do mundo** em combos que mudam o tamanho do colisor (gigante +
+  miniaturas durante uma disputa): entrou um teto de velocidade linear/angular e um resgate
+  para a vaga de formação quando a posição sai de um envelope seguro.
+- **Câmera e tremor**: o tremor não briga mais com o follow nem com a inclinação do campo.
+
+### Não implementado (propostas descartadas nesta versão)
+- **Bola gêmea / chuva de bolas** exigiriam suporte a múltiplas bolas no `game.gd` e na IA.
+- **Árbitro invasor** precisa de um corpo com colisão e IA própria — fica para depois do
+  humanoide articulado.
+- **Ragdoll real (`PhysicalBoneSimulator3D`)**: continua fora do jogo; o próximo passo é uma
+  cena de laboratório isolada em `scenes/dev/` para comparar com o corpo atual.
+
 ## [0.4.0] — 2026-11-25
 
 Esta versão é sobre **identidade e acabamento**: o jogo deixa de parecer um protótipo com

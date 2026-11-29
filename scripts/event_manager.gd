@@ -3,6 +3,13 @@ extends Node
 
 ## Gerencia aviso -> ativação -> duração -> limpeza.
 ## Pode combinar dois eventos ao mesmo tempo (o caos combinado do conceito).
+##
+## Cadência padrão: 8–12 s entre anúncios, 1,8 s de preparação, 8–10 s de efeito
+## e 30% de chance de combo (no máximo dois ao mesmo tempo). Os valores vêm das
+## opções (Settings.event_*), então a tela de opções continua mandando.
+##
+## Anti-repetição: os três últimos eventos usados ficam fora do sorteio até o
+## pool dar a volta — sem isso, com 13 eventos, o mesmo caos voltava seguido.
 
 const POOL := [
 	preload("res://scripts/events/giant_legs.gd"),
@@ -15,6 +22,9 @@ const POOL := [
 	preload("res://scripts/events/moon_gravity.gd"),
 	preload("res://scripts/events/tilted_field.gd"),
 	preload("res://scripts/events/miniatures.gd"),
+	preload("res://scripts/events/slippery_field.gd"),
+	preload("res://scripts/events/wind.gd"),
+	preload("res://scripts/events/heavy_ball.gd"),
 ]
 
 var game: Node
@@ -23,13 +33,20 @@ var active: Array[GameEvent] = []
 var pending: Array[GameEvent] = []
 var fired_ids: Dictionary = {}
 
+## Quanto eventos simultâneos são permitidos (o combo acrescenta no máximo um).
+const MAX_SIMULTANEOUS := 2
+const REPEAT_WINDOW := 3
+
+## Scripts usados recentemente, para não repetir o mesmo evento em sequência.
+var _recent: Array = []
+
 var enabled := true
 var timer := 6.0
 var warn_left := 0.0
-var min_gap := 10.0
-var max_gap := 16.0
-var warn_time := 2.6
-var combo_chance := 0.35
+var min_gap := 8.0
+var max_gap := 12.0
+var warn_time := 1.8
+var combo_chance := 0.30
 var duration_override := -1.0
 var use_sequence := false
 
@@ -81,12 +98,14 @@ func _queue_new() -> void:
 	if first == null:
 		return
 	pending.append(first)
+	_remember(_script_of(first))
 	taken.append(_script_of(first))
 
-	if randf() < combo_chance:
+	if randf() < combo_chance and pending.size() < MAX_SIMULTANEOUS:
 		var second: GameEvent = _make_one(taken)
 		if second != null:
 			pending.append(second)
+			_remember(_script_of(second))
 
 	warn_left = warn_time
 	_update_banner()
@@ -98,9 +117,14 @@ func _queue_new() -> void:
 func _make_one(exclude: Array) -> GameEvent:
 	var options: Array = []
 	for s in pool:
-		if s in exclude:
+		if s in exclude or s in _recent:
 			continue
 		options.append(s)
+	if options.is_empty():
+		# pool pequeno ou todo mundo recente: libera os recentes em vez de parar
+		for s in pool:
+			if not (s in exclude):
+				options.append(s)
 	if options.is_empty():
 		return null
 	var script: GDScript
@@ -122,8 +146,12 @@ func _script_of(ev: GameEvent) -> GDScript:
 func _activate() -> void:
 	for e in pending:
 		e.apply()
+		# duração de transmissão: 8–10 s (o valor do evento é a intenção, o
+		# gerenciador mantém o ritmo). Testes e combos podem sobrescrever.
 		if duration_override > 0.0:
 			e.time_left = duration_override
+		else:
+			e.time_left = clampf(e.duration, 8.0, 10.0)
 		active.append(e)
 		fired_ids[e.id] = true
 		if game.has_method("sfx_play"):
@@ -181,11 +209,21 @@ func _join(list: Array) -> String:
 	return " + ".join(parts)
 
 
+## Guarda o script usado para o anti-repetição.
+func _remember(script: GDScript) -> void:
+	if script == null:
+		return
+	_recent.append(script)
+	while _recent.size() > REPEAT_WINDOW:
+		_recent.pop_front()
+
+
 func reset() -> void:
 	for e in active.duplicate():
 		e.clear()
 	active.clear()
 	pending.clear()
+	_recent.clear()
 	warn_left = 0.0
 	timer = randf_range(min_gap, max_gap)
 	if game != null and game.hud != null:

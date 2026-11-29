@@ -7,7 +7,7 @@ on:
     branches: [main, develop]
 
 env:
-  GODOT_VERSION: 4.6.3
+  GODOT_VERSION: 4.7.2
 
 jobs:
   headless:
@@ -37,6 +37,9 @@ jobs:
 
       - name: Smoke campo todo (5x5)
         run: godot --headless --path . -- --smoke-campo
+
+      - name: Smoke de física (estados de impacto e recuperação)
+        run: godot --headless --path . -- --smoke-fisica
 
       - name: Smoke de interface e persistência
         run: godot --headless --path . -- --smoke-ui
