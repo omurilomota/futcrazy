@@ -8,8 +8,8 @@ caminhos abaixo foram executados neste repositório.
 - **Godot 4.7** (o projeto foi verificado em `4.7.2.stable.official`). `godot --version`
   deve responder `4.7.x`. O CI instala a mesma versão.
 - Nada além disso: sem plugins, sem addons, sem dependência externa em tempo de execução.
-- Python 3 é opcional, só para regerar áudio (`tools/gen_audio.py`) e modelos
-  (`tools/blender/`).
+- Python 3 é opcional, só para regerar áudio (`tools/build_audio.py`, precisa de `numpy` e
+  `soundfile`) e modelos (`tools/blender/`).
 
 ## 2. Abrir o projeto
 
@@ -34,6 +34,7 @@ Main                (Node3D)  scripts/game.gd      orquestra partida, estados e 
 ├─ Ball             (RigidBody3D) scripts/ball.gd  bola
 ├─ Sfx              (Node)    scripts/audio.gd     efeitos + torcida
 ├─ Events           (Node)    scripts/event_manager.gd
+├─ SkyEvents        (Node3D)  scripts/sky_events.gd letreiro de eventos no céu
 ├─ Hud              (CanvasLayer) scripts/ui/hud.gd
 └─ Menu             (CanvasLayer) scripts/ui/menu.gd
 ```
@@ -123,6 +124,13 @@ Fluxo normal, com o jogo rodando (`F5`):
   ficam em `ui_theme.gd`. Para ver o resultado use a galeria (`F6`) ou `--shot-*`.
 - **Teclas** vivem no `InputMap` e são reconstruídas por `Settings.apply_input_map()`. Não
   leia teclas cruas com `Input.is_physical_key_pressed` no gameplay: use as ações `p1_*`/`p2_*`.
+  Padrão do P1: `A`/`D` mover, `W` pular, `ESPAÇO` chutar, `S` carrinho, setas para a
+  profundidade no 5x5. `Settings.CONFIG_VERSION` versiona o arquivo do jogador; quando o
+  padrão muda, `LEGACY_BINDINGS_V4` + `migrate_bindings()` trocam **só** quem estava no
+  padrão antigo e preservam remapeamentos feitos à mão.
+- **Letreiro de eventos**: `SkyEvents` posiciona um `Label3D` em espaço de câmera a cada
+  frame (canto superior direito do quadro, sobre a arquibancada). Ele usa `no_depth_test`,
+  então nunca fica atrás do cenário — em compensação, não pode ser colocado sobre o gramado.
 - **Pausa**: `match_state == "paused"` é o que trava o relógio e os eventos. `ball.freeze` e
   `player.freeze` são restaurados por `_resume()`.
 - **Eventos que mudam o tamanho** (`size`) trocam o colisor em tempo de execução. Combos de
@@ -156,13 +164,17 @@ padrão (ou use `RESTAURAR PADRÕES` na tela de opções).
 | aviso → ativação → limpeza de eventos | `scripts/event_manager.gd` | `tick()`, `_activate()` |
 | um evento | `scripts/events/*.gd` | `apply()` / `clear()` |
 | estádio | `scripts/stadium.gd` | `build()` |
-| áudio | `scripts/audio.gd` | `play()`, `shutdown()` |
-| configurações | `scripts/settings.gd` | `DEFAULTS`, `apply_*()` |
+| configurações | `scripts/settings.gd` | `DEFAULTS`, `apply_*()`, `migrate_bindings()` |
 | telas | `scripts/ui/menu.gd` | `_build_*()` |
-| HUD | `scripts/ui/hud.gd` | `_build_scoreboard()`, `set_active_events()` |
+| HUD | `scripts/ui/hud.gd` | `_build_scoreboard()`, `flash()`, `set_hint()` |
+| letreiro de eventos no céu | `scripts/sky_events.gd` | `show_warning()`, `show_active()`, `_layout()` |
+| áudio | `scripts/audio.gd` | `play()`, `set_intensity()`, `shutdown()` |
 | notificações de transmissão | `scripts/ui/event_feed.gd` | `announce()`, `_spawn()` |
 | overlay de diagnóstico | `scripts/ui/debug_overlay.gd` | `_paint()` |
 | identidade visual | `scripts/ui/ui_theme.gd` | constantes de cor e `display_font()` |
+| **ritmo** (velocidade, bola, IA, troca de jogador, cadência de eventos) | `scripts/balance.gd` | — |
+| perfil de ritmo por modo (arcade x 5x5) | `scripts/balance.gd` | `set_mode()`, `ball_ceiling()` |
+| instrumentação de ritmo | `scripts/game.gd` | `--smoke-ritmo`, `_ritmo_tick()` |
 | regras e medidas | `scripts/cfg.gd` | — |
 | efeitos | `scripts/fx.gd` | `dust()`, `trail()` |
 
@@ -208,6 +220,9 @@ Capturas (salvam `.preview/preview.png`):
 godot --path . -- --shot          # gameplay arcade
 godot --path . -- --shot-campo    # gameplay 5x5 (isométrico)
 godot --path . -- --shot-feed     # 5x5 com três cartões do EventFeed (revisar notificações)
+godot --path . -- --shot-eventos  # letreiro de eventos forçado (cenário determinístico)
+godot --path . -- --shot-defesa   # goleiro agarrando a bola (cenário determinístico)
+godot --path . -- --shot-gif      # 40 quadros em .preview/frames (para montar um GIF)
 godot --path . -- --shot-menu     # menu
 godot --path . -- --shot-modes    # modos
 godot --path . -- --shot-options  # opções
@@ -264,7 +279,7 @@ compare com `--shot`.
 ## 11. Git e estilo
 
 Gitflow + gitmoji — veja [`CONTRIBUTING.md`](../CONTRIBUTING.md). Antes de abrir PR, rode os
-três testes headless. Não commite `.preview/` (já ignorado) nem `export_presets.cfg`.
+quatro testes headless. Não commite `.preview/` (já ignorado) nem `export_presets.cfg`.
 
 ## 12. Limitações conhecidas
 

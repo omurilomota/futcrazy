@@ -799,7 +799,7 @@ func _build_controls() -> void:
 	var col := _vbox(0)
 	m.add_child(col)
 
-	_header(col, "quem aperta o quê", "CONTROLES", "Clique na tecla para remapear. O jogo recusa teclas repetidas.")
+	_header(col, "quem aperta o quê", "CONTROLES", "A/D andam, W pula, S dá carrinho e ESPAÇO chuta. No campo todo as setas também movem. Clique na tecla para remapear.")
 	col.add_child(UiTheme.spacer(14))
 	col.add_child(UiTheme.rule(UiTheme.CREAM_DIM.darkened(0.5), 2))
 	col.add_child(UiTheme.spacer(18))
@@ -859,8 +859,9 @@ func _build_bind_column(parent: HBoxContainer, title_text: String, accent: Color
 
 	var actions := ["left", "right", "jump", "kick", "tackle"]
 	if prefix == "p1":
-		# só o P1 tem profundidade: o 5x5 tem um humano por partida
-		actions = ["left", "right", "up", "down", "jump", "kick", "tackle"]
+		# só o P1 tem profundidade (o 5x5 tem um humano por partida); as ações
+		# de profundidade ficam no fim para não quebrar a leitura de WASD
+		actions = ["left", "right", "jump", "kick", "tackle", "up", "down"]
 	for action in actions:
 		var full := "%s_%s" % [prefix, action]
 		if not Settings.DEFAULT_BINDINGS.has(full):
@@ -964,9 +965,9 @@ func _build_credits() -> void:
 	for row in [
 		["CONCEITO E CÓDIGO", "projeto FutCrazy"],
 		["ENGINE", "Godot %s (MIT)" % _engine_version()],
-		["ÁUDIO", "síntese própria em Python (tools/gen_audio.py)"],
+		["ÁUDIO", "gravações CC0 do Freesound (detalhes em docs/AUDIO_ASSETS.md)"],
 		["MODELOS 3D", "gerados no Blender pelo próprio projeto (tools/blender/)"],
-		["VISUAL", "tudo procedural: nenhum asset externo"],
+		["VISUAL", "estádio, torcida, jogadores e interface desenhados em código"],
 		["INSPIRAÇÃO", "futebol de várzea, transmissão de TV e física desajeitada"],
 	]:
 		var line := _hbox(16)

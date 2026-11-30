@@ -16,9 +16,11 @@ signal changed(key: String, value: Variant)
 signal bindings_changed
 
 const CONFIG_PATH := "user://futcrazy.cfg"
-const GAME_VERSION := "0.5.0"
+const GAME_VERSION := "0.7.0"
 ## 3: entram as ações de profundidade (p1_up/p1_down) e PULAR sai de W para E.
-const CONFIG_VERSION := 3
+## 4: PULAR volta para W, CARRINHO passa de SHIFT para S e a profundidade do
+##    5x5 ganha as setas ↑/↓ (as mesmas ações, sem repetir tecla com o pulo).
+const CONFIG_VERSION := 4
 
 const BUS_SFX := "SFX"
 const BUS_AMBIENCE := "Ambience"
@@ -32,14 +34,17 @@ const ACTIONS := [
 	"p2_left", "p2_right", "p2_jump", "p2_kick", "p2_tackle",
 ]
 
+## Padrão do jogador 1: WASD para andar/pular/desarmar, ESPAÇO para chutar.
+## W pula e S dá carrinho — as ações de profundidade do 5x5 moram nas setas ↑/↓
+## (o 5x5 tem um humano por partida, então as setas estão livres).
 const DEFAULT_BINDINGS := {
 	"p1_left": KEY_A,
 	"p1_right": KEY_D,
-	"p1_up": KEY_W,
-	"p1_down": KEY_S,
-	"p1_jump": KEY_E,
+	"p1_up": KEY_UP,
+	"p1_down": KEY_DOWN,
+	"p1_jump": KEY_W,
 	"p1_kick": KEY_SPACE,
-	"p1_tackle": KEY_SHIFT,
+	"p1_tackle": KEY_S,
 	"p2_left": KEY_LEFT,
 	"p2_right": KEY_RIGHT,
 	"p2_jump": KEY_UP,
@@ -47,11 +52,26 @@ const DEFAULT_BINDINGS := {
 	"p2_tackle": KEY_CTRL,
 }
 
+## Defaults de versões anteriores que mudaram de significado. A migração troca
+## **só** quem ainda está exatamente no default da época: um remapeamento
+## intencional (qualquer outra tecla) é preservado.
+const LEGACY_BINDINGS_V4 := {
+	"p1_up": KEY_W,
+	"p1_down": KEY_S,
+	"p1_jump": KEY_E,
+	"p1_tackle": KEY_SHIFT,
+}
+
+## Ações de profundidade só existem no 5x5, que tem um humano por partida; as
+## ações do P2 só existem no 2P, que é sempre arcade. Elas nunca rodam juntas,
+## então podem compartilhar tecla sem virar conflito de verdade.
+const P1_DEPTH_ACTIONS := ["p1_up", "p1_down"]
+
 const ACTION_LABELS := {
 	"left": "MOVER ESQUERDA",
 	"right": "MOVER DIREITA",
-	"up": "IR PARA LONGE",
-	"down": "IR PARA PERTO",
+	"up": "MOVER PARA LONGE",
+	"down": "MOVER PARA PERTO",
 	"jump": "PULAR",
 	"kick": "CHUTAR",
 	"tackle": "CARRINHO",
@@ -82,7 +102,9 @@ const DEFAULTS := {
 
 ## Multiplicador de intervalo entre eventos por indice de ritmo (0 raro, 1 normal, 2 caos).
 const EVENT_RATE_SCALE := [1.7, 1.0, 0.55]
-const EVENT_RATE_COMBO := [0.15, 0.30, 0.6]
+## Combos mais raros que antes: com dois eventos simultâneos a partida já fica
+## difícil de ler, então a escala vai de "quase nunca" a "de vez em quando".
+const EVENT_RATE_COMBO := [0.10, 0.22, 0.45]
 const MATCH_TIME_CHOICES := [60.0, 120.0, 180.0]
 const BOT_DIFFICULTY_NAMES := ["TRANQUILO", "NORMAL", "MALVADO"]
 
@@ -232,11 +254,22 @@ func load_settings() -> void:
 		var k: int = int(cf.get_value("keys", action, DEFAULT_BINDINGS[action]))
 		bindings[action] = k if k != KEY_NONE else DEFAULT_BINDINGS[action]
 
-	# Configuração antiga não tem as teclas de profundidade e pode manter PULAR
-	# em W (que agora significa "ir para longe"). Voltar ao padrão evita duas
-	# ações na mesma tecla no 5x5.
-	if int(cf.get_value("meta", "version", 0)) < CONFIG_VERSION:
-		bindings = DEFAULT_BINDINGS.duplicate(true)
+	var version := int(cf.get_value("meta", "version", 0))
+	if version < CONFIG_VERSION:
+		migrate_bindings(version)
+
+
+## Traduz os defaults antigos para os novos sem apagar remapeamentos.
+## Chamada uma vez por abertura, quando o arquivo salvo é de uma versão anterior.
+func migrate_bindings(from_version: int) -> void:
+	if from_version < 4:
+		for action in LEGACY_BINDINGS_V4.keys():
+			var old_default := int(LEGACY_BINDINGS_V4[action])
+			if int(bindings.get(action, KEY_NONE)) != old_default:
+				continue
+			bindings[action] = int(DEFAULT_BINDINGS[action])
+		# Carimba a versão nova para a migração não rodar de novo, mesmo quando
+		# o jogador tinha tudo remapeado e nada precisou mudar.
 		save_settings()
 
 
@@ -321,8 +354,13 @@ func _ensure_action(action: String) -> void:
 
 
 ## Reconstroi o InputMap a partir das teclas salvas.
-## No modo de 1 jogador as setas tambem controlam o P1 (conforto, como antes).
-func apply_input_map(two_player: bool) -> void:
+##
+## Atalhos de conforto (só com um humano na partida, e nunca por cima de um
+## remapeamento):
+##   arcade 1P — setas também movem e pulam;
+##   5x5       — setas também movem no plano; a profundidade fica nas ações
+##               p1_up/p1_down (padrão ↑/↓).
+func apply_input_map(two_player: bool, field_mode := false) -> void:
 	for action in ACTIONS:
 		_ensure_action(action)
 		InputMap.action_erase_events(action)
@@ -330,18 +368,20 @@ func apply_input_map(two_player: bool) -> void:
 		if key != KEY_NONE:
 			_add_key_event(action, key)
 
-	if not two_player:
-		var aliases := [
-			["p1_left", KEY_LEFT],
-			["p1_right", KEY_RIGHT],
-			["p1_up", KEY_UP],
-			["p1_down", KEY_DOWN],
-			["p1_kick", KEY_KP_ENTER],
-		]
-		for pair in aliases:
-			var alias_key: int = int(pair[1])
-			if int(bindings.get(pair[0], KEY_NONE)) != alias_key:
-				_add_key_event(pair[0], alias_key)
+	if two_player:
+		return
+
+	var aliases := [
+		["p1_left", KEY_LEFT],
+		["p1_right", KEY_RIGHT],
+	]
+	if not field_mode:
+		aliases.append(["p1_jump", KEY_UP])
+		aliases.append(["p1_kick", KEY_KP_ENTER])
+	for pair in aliases:
+		var alias_key: int = int(pair[1])
+		if int(bindings.get(pair[0], KEY_NONE)) != alias_key:
+			_add_key_event(pair[0], alias_key)
 
 
 func _add_key_event(action: String, key: int) -> void:
@@ -390,12 +430,23 @@ static func key_label(key: int) -> String:
 	return OS.get_keycode_string(key)
 
 
+## Duas ações podem compartilhar tecla quando nunca rodam na mesma partida.
+static func _shares_a_match(a: String, b: String) -> bool:
+	if a in P1_DEPTH_ACTIONS and b.begins_with("p2_"):
+		return false
+	if b in P1_DEPTH_ACTIONS and a.begins_with("p2_"):
+		return false
+	return true
+
+
 ## Devolve o nome da acao que ja usa essa tecla (string vazia se estiver livre).
 func conflict_for(action: String, key: int) -> String:
 	if RESERVED_KEYS.has(key):
 		return String(RESERVED_KEYS[key])
 	for other in ACTIONS:
 		if other == action:
+			continue
+		if not _shares_a_match(action, other):
 			continue
 		if int(bindings.get(other, KEY_NONE)) == key:
 			return other

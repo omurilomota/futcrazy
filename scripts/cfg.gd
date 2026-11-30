@@ -53,6 +53,15 @@ const ARCADE_CAM_DEAD_ZONE := 0.8
 const ISO_YAW_DEG := 30.0
 const ISO_PITCH_DEG := 40.0
 const ISO_DISTANCE := 42.0
+## Aproximação do quadro do 5x5: 1,0 enquadraria o campo inteiro com a folga de
+## 10% que _camera_size deixa; 0,94 troca metade dessa folga por jogadores ~6%
+## maiores na tela. Mais que isso e a folga acaba: com ela vai embora a garantia
+## de que os gols nunca saem do quadro quando a câmera acompanha a jogada.
+const ISO_ZOOM := 0.94
+## Quanto a câmera do 5x5 acompanha a bola (metros). Pequeno de propósito: o
+## campo inteiro precisa continuar legível.
+const ISO_FOLLOW_X := 2.0
+const ISO_FOLLOW_Z := 0.7
 
 ## Profundidade visível do gramado. O arcade continua 2.5D (o Z do gameplay é
 ## travado em 0), mas o estádio precisa de um campo com largura para as

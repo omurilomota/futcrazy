@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/game.gd" id="1_game"]
 [ext_resource type="Script" path="res://scripts/stadium.gd" id="2_stadium"]
@@ -7,6 +7,7 @@
 [ext_resource type="Script" path="res://scripts/event_manager.gd" id="5_events"]
 [ext_resource type="Script" path="res://scripts/ui/hud.gd" id="6_hud"]
 [ext_resource type="Script" path="res://scripts/ui/menu.gd" id="7_menu"]
+[ext_resource type="Script" path="res://scripts/sky_events.gd" id="8_sky"]
 
 [sub_resource type="Environment" id="Environment_day"]
 background_mode = 1
@@ -41,6 +42,9 @@ script = ExtResource("4_audio")
 
 [node name="Events" type="Node" parent="."]
 script = ExtResource("5_events")
+
+[node name="SkyEvents" type="Node3D" parent="."]
+script = ExtResource("8_sky")
 
 [node name="Hud" type="CanvasLayer" parent="."]
 script = ExtResource("6_hud")

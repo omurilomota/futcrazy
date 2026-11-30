@@ -23,6 +23,10 @@ const MODE_ARCADE := 1
 const MODE_LOCAL := 2
 const MODE_FIELD := 3
 
+## Ritmo (velocidades, histerese de troca, cadência de eventos): ver
+## scripts/balance.gd — este arquivo não guarda número de ritmo solto.
+const Pace := preload("res://scripts/balance.gd")
+
 ## As teclas vivem no gerenciador central (Settings/InputMap); o HUD monta a dica
 ## a partir do que estiver configurado, então remapear não deixa a ajuda mentindo.
 
@@ -34,6 +38,7 @@ const MODE_FIELD := 3
 @onready var ball: Ball = $Ball
 @onready var cam: Camera3D = $Camera
 @onready var hud: Hud = $Hud
+@onready var sky: SkyEvents = $SkyEvents
 @onready var events: EventManager = $Events
 @onready var sfx: Sfx = $Sfx
 @onready var menu: MenuScreen = $Menu
@@ -61,6 +66,21 @@ var smoke := false
 var smoke_campo := false
 var smoke_ui := false
 var smoke_fisica := false
+## Instrumentação de ritmo (--smoke-ritmo): mede velocidades, disputa e trocas
+## sem eventos, em 1xBOT e no 5x5. Não mexe na interface normal.
+var smoke_ritmo := false
+var _rit_pass := 0
+var _rit_t := 0.0
+var _rit_frames := 0
+var _rit_ps_sum := 0.0
+var _rit_ps_max := 0.0
+var _rit_bs_sum := 0.0
+var _rit_bs_max := 0.0
+var _rit_crowd_sum := 0.0
+var _rit_crowd_max := 0.0
+var _rit_space_sum := 0.0
+var _rit_switches := 0
+var _rit_sw_last := 0
 ## Vento ativo (evento VENTANIA): força no plano XZ aplicada em _apply_field_forces().
 var wind := Vector3.ZERO
 ## Overlay de diagnóstico (F3 ou --debug). Nunca aparece para o jogador comum.
@@ -76,6 +96,8 @@ var _shot_at := 5000
 ## Capturas de inspeção artística: 1 = retrato de jogador, 2 = torcida.
 var _shot_camera := 0
 var _shot_goal_done := false
+## Foco de câmera fixo para capturas de close (usado só no modo captura).
+var _shot_focus := Vector3.INF
 var _excite := 0.3
 
 var _cam_pos := CAM_POS
@@ -97,6 +119,7 @@ var _finishing := false
 var _smoke_t := 0.0
 var _smoke_stage := 0
 var _smoke_ok := true
+var _smoke_finalizing := false
 var _smoke_goal_at := 6.0
 var _smoke_check_at := 7.5
 var _smoke_end := 55.0
@@ -129,6 +152,7 @@ func _ready() -> void:
 	smoke_campo = "--smoke-campo" in args
 	smoke_ui = "--smoke-ui" in args
 	smoke_fisica = "--smoke-fisica" in args
+	smoke_ritmo = "--smoke-ritmo" in args
 	debug_enabled = "--debug" in args
 	_shot_menu = "--shot-menu" in args
 	_shot_feed = "--shot-feed" in args
@@ -136,6 +160,10 @@ func _ready() -> void:
 	var shot_close := "--shot-close" in args
 	var shot_crowd := "--shot-crowd" in args
 	var shot_goal := "--shot-goal" in args
+	var shot_events := "--shot-eventos" in args
+	var shot_gk := "--shot-defesa" in args
+	var shot_gif := "--shot-gif" in args
+	_shot = "--shot" in args or shot_events or shot_gk or shot_gif
 	if shot_close:
 		_shot_camera = 1
 	elif shot_crowd:
@@ -146,7 +174,7 @@ func _ready() -> void:
 	for screen in ["modes", "options", "controls", "credits", "pause", "result"]:
 		if ("--shot-%s" % screen) in args:
 			_shot_screen = screen
-	_shot = "--shot" in args or _shot_menu or shot_campo or _shot_feed or _shot_camera != 0 or _shot_screen != ""
+	_shot = _shot or _shot_menu or shot_campo or _shot_feed or _shot_camera != 0 or _shot_screen != ""
 
 	if smoke or smoke_campo:
 		Engine.time_scale = 2.0
@@ -161,6 +189,7 @@ func _ready() -> void:
 	ball.setup(self)
 	ball.global_position = Vector3(0.0, 1.4, 0.0)
 	events.setup(self)
+	sky.setup(cam)
 
 	menu.sfx = sfx
 	menu.mode_selected.connect(start_match)
@@ -203,6 +232,11 @@ func _ready() -> void:
 		for p in players:
 			p.is_human = false
 			p.brain = BotBrain.new("field", Vector2(p.home_pos.x, p.home_pos.z))
+	elif smoke_ritmo:
+		# instrumentação: bots dos dois lados, SEM eventos, 20 s em cada modo
+		events_override = true
+		start_match(MODE_ARCADE)
+		_rit_prepare()
 	elif smoke_campo:
 		events_override = true
 		events.min_gap = 2.0
@@ -226,6 +260,25 @@ func _ready() -> void:
 		start_match(MODE_ARCADE)
 		Engine.time_scale = 0.35
 		_shot_at = 4200 if _shot_camera == 3 else 2600
+	elif shot_gif:
+		# sequência de quadros para o GIF do README
+		start_match(MODE_ARCADE)
+		Engine.time_scale = 0.5
+		_shot_at = 600000
+		_capture_sequence.call_deferred()
+	elif shot_events:
+		# cenário determinístico: dois eventos ativos no letreiro do céu
+		start_match(MODE_FIELD)
+		Engine.time_scale = 0.35
+		_shot_at = 2800
+		_shot_prepare_events.call_deferred()
+	elif shot_gk:
+		# cenário determinístico: goleiro agarrando uma bola mansa
+		start_match(MODE_FIELD)
+		Engine.time_scale = 0.5
+		# tempo de captura dentro da posse (a devolução leva a bola para longe)
+		_shot_at = 2000
+		_shot_prepare_catch.call_deferred()
 	elif _shot:
 		# telas de menu sao capturadas a partir do proprio menu (fluxo real)
 		# e apenas pausa/resultado precisam de uma partida montada
@@ -244,7 +297,8 @@ func _ready() -> void:
 		else:
 			start_match(_shot_mode)
 			Engine.time_scale = 0.35
-			_shot_at = 6200 if _shot_mode == MODE_FIELD else 2200
+			# tempo suficiente para a mensagem de kickoff sair do quadro
+			_shot_at = 6200 if _shot_mode == MODE_FIELD else 5200
 			if _shot_screen == "pause":
 				_pause()
 			elif _shot_screen == "result":
@@ -289,7 +343,7 @@ func _camera_size() -> float:
 	var pitch := deg_to_rad(Cfg.ISO_PITCH_DEG)
 	var screen_w := lx * absf(cos(yaw)) + lz * absf(sin(yaw))
 	var screen_h := (lx * absf(sin(yaw)) + lz * absf(cos(yaw))) * sin(pitch)
-	return maxf(screen_w / _viewport_aspect(), screen_h) * 1.10
+	return maxf(screen_w / _viewport_aspect(), screen_h) * 1.10 * Cfg.ISO_ZOOM
 
 
 func _viewport_aspect() -> float:
@@ -316,13 +370,19 @@ func _iso_camera_position(target: Vector3) -> Vector3:
 ## limite (o gol nunca sai do enquadramento). 5x5: segue de leve, porque o
 ## campo todo precisa continuar visível.
 func _camera_focus_target() -> Vector3:
+	if _shot_focus != Vector3.INF:
+		return _shot_focus
 	if ball == null:
 		return Vector3.ZERO
 	var bp := ball.global_position
 	if mode == MODE_FIELD:
-		# follow bem discreto: a folga da câmera cobre esse deslocamento, então
-		# nenhum gol sai do enquadramento
-		return Vector3(clampf(bp.x * 0.12, -1.0, 1.0), 0.0, clampf(bp.z * 0.12, -0.8, 0.8))
+		# follow discreto: acompanha a região da jogada sem tirar os gols do
+		# quadro (o limite é menor que a folga que _camera_size deixa)
+		return Vector3(
+			clampf(bp.x * 0.30, -Cfg.ISO_FOLLOW_X, Cfg.ISO_FOLLOW_X),
+			0.0,
+			clampf(bp.z * 0.30, -Cfg.ISO_FOLLOW_Z, Cfg.ISO_FOLLOW_Z)
+		)
 	var x := bp.x
 	if absf(x) < Cfg.ARCADE_CAM_DEAD_ZONE:
 		x = 0.0
@@ -387,6 +447,8 @@ func _apply_layout(m: int) -> void:
 		Cfg.configure(Cfg.HALF_FIELD, Cfg.WIDTH_FIELD, Cfg.GOAL_HALF_W_FIELD)
 	else:
 		Cfg.configure(Cfg.HALF_ARCADE, Cfg.WIDTH_ARCADE, Cfg.GOAL_HALF_W_ARCADE)
+	# o 5x5 tem seu próprio perfil de ritmo (ver scripts/balance.gd)
+	Pace.set_mode(Cfg.is_two_dimensional())
 	if changed or stadium.get_child_count() == 0:
 		stadium.clear()
 		stadium.build(self)
@@ -502,7 +564,8 @@ func start_match(new_mode := MODE_ARCADE) -> void:
 	_reassign_control()
 
 	# no modo 2P o P2 usa as setas; no 1P as setas também ajudam o P1
-	Settings.apply_input_map(mode == MODE_LOCAL)
+	# (no 5x5 as setas movem no plano e a profundidade usa p1_up/p1_down)
+	Settings.apply_input_map(mode == MODE_LOCAL, mode == MODE_FIELD)
 
 	hud.set_ui_visible(true)
 	hud.set_mode_label(_mode_label())
@@ -525,11 +588,11 @@ func _open_menu() -> void:
 	hud.set_ui_visible(false)
 	hud.set_mode_label("")
 	hud.set_hint("")
-	hud.clear_banner()
 	hud.clear_message()
-	hud.set_active_events([])
 	if hud.feed != null:
 		hud.feed.clear()
+	sky.clear()
+	ball.reset_hold()
 	ball.freeze = true
 	for p in players:
 		p.freeze = true
@@ -542,9 +605,11 @@ func _apply_event_settings() -> void:
 	if events_override:
 		return
 	var gap := Settings.event_gap_scale()
-	# 8–12 s entre anúncios no ritmo normal; o banner fica 1,8 s de preparação
-	events.min_gap = 8.0 * gap
-	events.max_gap = 12.0 * gap
+	# cadência-base vem de Balance (12–18 s no ritmo normal); a opção de ritmo
+	# multiplica esse intervalo e a preparação é fixa
+	events.min_gap = Pace.EVENT_MIN_GAP * gap
+	events.max_gap = Pace.EVENT_MAX_GAP * gap
+	events.warn_time = Pace.EVENT_WARN
 	events.combo_chance = Settings.event_combo_chance()
 
 
@@ -575,10 +640,10 @@ func _keys_hint(prefix: String) -> String:
 		# o 5x5 usa as quatro direções: o campo tem profundidade de verdade
 		return "%s%s/%s/%s/%s mover • %s pular • %s chutar • %s carrinho" % [
 			who,
-			Settings.key_label(Settings.key_for(prefix + "_up")),
 			Settings.key_label(Settings.key_for(prefix + "_left")),
-			Settings.key_label(Settings.key_for(prefix + "_down")),
 			Settings.key_label(Settings.key_for(prefix + "_right")),
+			Settings.key_label(Settings.key_for(prefix + "_up")),
+			Settings.key_label(Settings.key_for(prefix + "_down")),
 			Settings.key_label(Settings.key_for(prefix + "_jump")),
 			Settings.key_label(Settings.key_for(prefix + "_kick")),
 			Settings.key_label(Settings.key_for(prefix + "_tackle")),
@@ -616,6 +681,11 @@ func _reassign_control() -> void:
 		p.set_marked(mode == MODE_FIELD and p == controlled)
 
 
+## Troca automática do jogador controlado (5x5) com histerese de verdade:
+##   - mínimo de 1,2 s no jogador atual (troca frenética desorienta o jogador);
+##   - o candidato precisa estar 2,4 m mais perto da bola — 1,4 m fazia a
+##     seleção pular entre dois companheiros vizinhos o tempo todo;
+##   - o goleiro nunca entra na seleção.
 func _update_control(delta: float) -> void:
 	if mode != MODE_FIELD or controlled == null:
 		return
@@ -636,11 +706,16 @@ func _update_control(delta: float) -> void:
 		return
 
 	var cur_d := controlled.global_position.distance_to(ball.global_position)
-	if best_d + 1.4 < cur_d:
+	# "claramente melhor posicionado": o atual não está na disputa e o outro está
+	if best_d + Pace.SWITCH_MARGIN < cur_d and (cur_d > 2.0 or best_d < 1.5):
 		controlled = best
-		_reassign_control()
-		_switch_cd = 0.6
-		sfx.play("ui", -18.0, 1.5)
+		_rit_switches += 1
+		_switch_cd = Pace.SWITCH_MIN_HOLD
+		# na instrumentação de ritmo o time inteiro continua como bot: trocar de
+		# "humano" deixaria um corpo parado no meio do teste e falsearia tudo
+		if not smoke_ritmo:
+			_reassign_control()
+			sfx.play("ui", -18.0, 1.5)
 
 
 func _physics_process(delta: float) -> void:
@@ -657,7 +732,7 @@ func _physics_process(delta: float) -> void:
 				_last_count = n
 				if n > 0:
 					hud.flash(str(n), Color("#fde68a"), 0.85)
-					sfx.play("beep", -4.0, 1.0 + float(3 - n) * 0.07)
+					sfx.play("toot", -6.0, 1.0 + float(3 - n) * 0.07)
 				else:
 					hud.flash("JÁ!", Color("#a7f3d0"), 0.8)
 					sfx.play("whistle", -12.0, 1.06)
@@ -779,6 +854,9 @@ func _apply_field_forces() -> void:
 
 
 func _check_goal() -> void:
+	# bola nas mãos do goleiro não é gol: ela está presa e não cruza a linha
+	if ball.is_held():
+		return
 	var bp := ball.global_position
 	if bp.y > Cfg.GOAL_H + 0.15 or bp.y < -0.5:
 		return
@@ -792,6 +870,8 @@ func _check_goal() -> void:
 
 
 func _check_ball_out() -> void:
+	if ball.is_held():
+		return
 	var bp := ball.global_position
 	var out := false
 	if bp.y > 15.0 or bp.y < -3.0:
@@ -809,7 +889,7 @@ func _check_ball_out() -> void:
 
 ## Se a bola ficar parada e ninguém chegar nela, devolve ao centro (evita travar a partida).
 func _check_ball_stuck(delta: float) -> void:
-	if ball.freeze or ball.linear_velocity.length() > 0.8:
+	if ball.freeze or ball.is_held() or ball.linear_velocity.length() > 0.8:
 		_stuck_t = 0.0
 		return
 	for p in players:
@@ -856,7 +936,6 @@ func _on_goal(team_id: int) -> void:
 	feed_occurrence("goal_feed", "QUE GOLAÇO!" if shot_speed > 13.0 else "GOL DE VÁRZEA!",
 		"Placar: %d x %d. Ninguém sabe explicar o que aconteceu." % [score[0], score[1]], col, 10.0)
 	hud.flash("GOL!", col, 1.7)
-	hud.clear_banner()
 	hud.flash_screen(col, 0.42)
 	shake = 1.5
 	excite(1.0)
@@ -881,6 +960,8 @@ func _reset_positions() -> void:
 		# cada jogador volta para a sua vaga em XZ, de pé e sem stun
 		p.reset_for_kickoff(Vector3(p.home_pos.x, 1.35, p.home_pos.z))
 
+	# kickoff nunca começa com a bola na mão de ninguém
+	ball.reset_hold()
 	ball.freeze = false
 	ball.global_position = Vector3(0.0, 1.6, 0.0)
 	ball.linear_velocity = Vector3.ZERO
@@ -895,7 +976,8 @@ func _start_countdown() -> void:
 	clock = Settings.match_time()
 	hud.set_score(score[0], score[1])
 	hud.set_clock(clock)
-	hud.clear_banner()
+	sky.clear()
+	ball.reset_hold()
 	ball.freeze = true
 
 
@@ -908,8 +990,8 @@ func _end_match() -> void:
 		p.want_kick = false
 		p.want_tackle = false
 	events.reset()
-	hud.set_active_events([])
-	hud.clear_banner()
+	sky.clear()
+	ball.reset_hold()
 	hud.clear_message()
 	hud.set_ui_visible(false)
 	sfx.set_intensity(0.5)
@@ -982,6 +1064,33 @@ func spawn_dust(pos: Vector3, color := Color("#d6c9a8"), amount := 10.0, power :
 func sfx_play(id: String, vol_db := 0.0, pitch := 1.0) -> void:
 	if sfx != null:
 		sfx.play(id, vol_db, pitch)
+
+
+## Defesa com as mãos: a bola foi agarrada pelo goleiro.
+func on_gk_catch(p: Player) -> void:
+	shake = maxf(shake, 0.18)
+	excite(0.9)
+	stadium.cheer(0.55)
+	sfx_play("hit", -11.0, 1.45)
+	spawn_dust(p.global_position, Color("#e2e8f0"), 6.0, 0.8)
+	feed_occurrence("gk_catch", "QUE DEFESA!", "O goleiro agarrou e ainda pediu a bola.", Color("#facc15"), 10.0)
+	if hud != null:
+		hud.flash("DEFESA!", Color("#facc15"), 0.85)
+
+
+## Bola devolvida ao campo depois da posse.
+func on_gk_throw(_p: Player) -> void:
+	sfx_play("whoosh", -13.0, 0.92)
+	excite(0.45)
+
+
+## Bola rebatida (rápida demais para segurar).
+func on_gk_parry(p: Player) -> void:
+	shake = maxf(shake, 0.3)
+	excite(0.7)
+	sfx_play("hit", -7.0, 1.15)
+	spawn_dust(p.global_position, Color("#e2e8f0"), 8.0, 1.0)
+	feed_occurrence("gk_parry", "ESPALMOU!", "Defesa de mão aberta, do jeito que o goleiro gosta.", Color("#facc15"), 12.0)
 
 
 func on_kick(p: Player, power: float) -> void:
@@ -1060,6 +1169,8 @@ func _process(delta: float) -> void:
 
 	if (smoke or smoke_campo) and not _finishing:
 		_smoke_tick(delta)
+	if smoke_ritmo and not _finishing:
+		_ritmo_tick(delta)
 
 	# captura de gol: força um gol para fotografar comemoração + torcida
 	if _shot_camera == 3 and not _shot_goal_done and Time.get_ticks_msec() - _start_ms > 2400 and match_state == "play":
@@ -1070,6 +1181,40 @@ func _process(delta: float) -> void:
 	if _shot and not _shot_done and Time.get_ticks_msec() - _start_ms > _shot_at:
 		_shot_done = true
 		_save_shot()
+
+
+## Captura de desenvolvimento: força um combo de eventos e o letreiro no céu.
+func _shot_prepare_events() -> void:
+	await get_tree().process_frame
+	events.combo_chance = 1.0
+	events.warn_time = 0.2
+	events.duration_override = 14.0
+	events._queue_new()
+	events._activate()
+
+
+## Captura de desenvolvimento: bola mansa chegando no goleiro do time azul.
+func _shot_prepare_catch() -> void:
+	await get_tree().physics_frame
+	_reset_positions()
+	match_state = "play"
+	ball.freeze = false
+	var gk: Player = null
+	for p in players:
+		if p.is_gk() and p.team == 0:
+			gk = p
+			break
+	if gk == null:
+		return
+	var own_x := -Cfg.field_half * gk.goal_dir
+	ball.global_position = Vector3(own_x + gk.goal_dir * 1.6, 1.15, 0.0)
+	ball.linear_velocity = Vector3(-gk.goal_dir * 3.0, 0.0, 0.0)
+	ball.angular_velocity = Vector3.ZERO
+	gk.face_dir = Vector3(gk.goal_dir, 0.0, 0.0)
+	# aproxima a câmera para o close da defesa
+	await get_tree().create_timer(0.7).timeout
+	_shot_focus = Vector3(gk.global_position.x, 0.0, 0.0)
+	cam.size = 11.0
 
 
 ## Cartões de exemplo para revisar o EventFeed sem esperar um evento real.
@@ -1084,6 +1229,23 @@ func _demo_feed() -> void:
 	hud.feed.announce("lance", "NA TRAVE!", "A bola ouviu o barulho antes de todo mundo.", Color("#fde68a"))
 
 
+## Grava quadros soltos em .preview/frames para montar o GIF do README.
+func _capture_sequence() -> void:
+	var dir := ProjectSettings.globalize_path("res://.preview/frames")
+	DirAccess.make_dir_recursive_absolute(dir)
+	# espera o jogo começar: o GIF mostra jogada, não a contagem regressiva
+	while match_state != "play":
+		await get_tree().process_frame
+	await get_tree().create_timer(0.8).timeout
+	for i in 40:
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		img.save_png("%s/f%03d.png" % [dir, i])
+		await get_tree().create_timer(0.08).timeout
+	print("[SHOT] sequência salva em .preview/frames (40 quadros)")
+	_finish_and_quit(0)
+
+
 func _save_shot() -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
@@ -1096,6 +1258,111 @@ func _save_shot() -> void:
 	])
 	print("[SHOT] salvo em .preview/preview.png (%d jogadores, campo %.0fm)" % [players.size(), Cfg.field_half * 2.0])
 	_finish_and_quit(0)
+
+
+# ---------------------------------------------- instrumentação de ritmo
+
+## `--smoke-ritmo`: 20 s de bola rolando em cada modo, bots dos dois lados e
+## NENHUM evento, para medir o gameplay básico (é o que sobra quando o caos sai
+## de cena). Não é teste de aprovação: imprime números para orientar ajustes.
+func _rit_prepare() -> void:
+	events.enabled = false
+	for p in players:
+		p.is_human = false
+		p.brain = BotBrain.new("gk" if p.is_gk() else "field", Vector2(p.home_pos.x, p.home_pos.z))
+	_rit_reset()
+
+
+func _rit_reset() -> void:
+	_rit_t = 0.0
+	_rit_frames = 0
+	_rit_ps_sum = 0.0
+	_rit_ps_max = 0.0
+	_rit_bs_sum = 0.0
+	_rit_bs_max = 0.0
+	_rit_crowd_sum = 0.0
+	_rit_crowd_max = 0.0
+	_rit_space_sum = 0.0
+	_rit_sw_last = _rit_switches
+
+
+func _ritmo_tick(delta: float) -> void:
+	if match_state != "play":
+		return
+	_rit_t += delta
+
+	var psum := 0.0
+	var field_n := 0
+	for p in players:
+		var v := p.linear_velocity
+		var sp := Vector2(v.x, v.z).length()
+		_rit_ps_max = maxf(_rit_ps_max, sp)
+		if not p.is_gk():
+			psum += sp
+			field_n += 1
+	_rit_ps_sum += psum / maxf(float(field_n), 1.0)
+	_rit_frames += 1
+
+	var bsp := ball.linear_velocity.length()
+	_rit_bs_sum += bsp
+	_rit_bs_max = maxf(_rit_bs_max, bsp)
+
+	# quantos jogadores de linha estão na mesma região da bola (amontoado)
+	var near := 0
+	for p in players:
+		if not p.is_gk() and p.global_position.distance_to(ball.global_position) < 4.0:
+			near += 1
+	_rit_crowd_sum += float(near)
+	_rit_crowd_max = maxf(_rit_crowd_max, float(near))
+	_rit_space_sum += _mean_teammate_spacing()
+
+	if _rit_t >= 20.0:
+		_rit_report()
+
+
+## Distância média até o companheiro mais próximo (espaçamento entre linhas).
+func _mean_teammate_spacing() -> float:
+	var total := 0.0
+	var count := 0
+	for p in players:
+		if p.is_gk():
+			continue
+		var best := INF
+		for q in players:
+			if q == p or q.team != p.team or q.is_gk():
+				continue
+			best = minf(best, p.global_position.distance_to(q.global_position))
+		if best < INF:
+			total += best
+			count += 1
+	return total / maxf(float(count), 1.0)
+
+
+func _rit_report() -> void:
+	var frames := maxf(float(_rit_frames), 1.0)
+	var label := "CAMPO TODO (5x5)" if _rit_pass == 1 else "1 x BOT (arcade 21 m)"
+	print("[RITMO] %s — %.0f s de bola rolando, sem eventos" % [label, _rit_t])
+	print("[RITMO] jogador de linha: média %.2f m/s | pico %.2f m/s" % [_rit_ps_sum / frames, _rit_ps_max])
+	print("[RITMO] bola: média %.2f m/s | pico %.2f m/s (teto %.2f)" % [
+		_rit_bs_sum / frames, _rit_bs_max, Pace.ball_ceiling()
+	])
+	print("[RITMO] disputa: %.1f jogadores a <4 m da bola (pico %d)" % [
+		_rit_crowd_sum / frames, int(_rit_crowd_max)
+	])
+	if _rit_space_sum > 0.0:
+		print("[RITMO] espaçamento médio entre companheiros: %.1f m" % (_rit_space_sum / frames))
+	print("[RITMO] trocas de jogador: %d" % (_rit_switches - _rit_sw_last))
+	print("[RITMO] chutes=%d carrinhos=%d pancadas=%d gols=%d" % [
+		stats["kicks"], stats["tackles"], stats["hits"], stats["goals"]
+	])
+
+	_rit_pass += 1
+	if _rit_pass >= 2:
+		print("[RITMO] RESULTADO: medido")
+		_finish_and_quit(0)
+		return
+	start_match(MODE_FIELD)
+	_rit_prepare()
 
 
 # ---------------------------------------------------------------- smoke test
@@ -1117,7 +1384,9 @@ func _smoke_tick(delta: float) -> void:
 	if _smoke_stage == 0 and _smoke_t > _smoke_goal_at and match_state == "play":
 		_smoke_stage = 1
 		# bola nasce já dentro da boca do gol: teste determinístico, sem depender
-		# de goleiro/defensor conseguindo interceptar o arremesso
+		# de goleiro/defensor conseguindo interceptar o arremesso. A posse do
+		# goleiro (comum com a bola mais lenta) também não sobrevive ao lance.
+		ball.reset_hold()
 		ball.freeze = false
 		ball.global_position = Vector3(-Cfg.field_half - 0.12, 1.0, 0.0)
 		ball.linear_velocity = Vector3.ZERO
@@ -1129,15 +1398,157 @@ func _smoke_tick(delta: float) -> void:
 			printerr("[SMOKE] FALHA: gol nao detectado")
 		else:
 			print("[SMOKE] deteccao de gol OK (placar %d x %d)" % [score[0], score[1]])
-	elif _smoke_t > _smoke_end:
+	elif _smoke_t > _smoke_end and not _smoke_finalizing:
+		_smoke_finalizing = true
 		if smoke_campo:
 			_smoke_finish_campo()
 		else:
 			_smoke_finish()
 
 
+## As marcações do gramado são geometria: o círculo central precisa estar
+## deitado no plano XZ (um TorusMesh torcido em X vira um arco em pé).
+func _check_center_circle() -> void:
+	var circle: MeshInstance3D = stadium.center_circle
+	var ok := circle != null \
+		and absf(circle.rotation.x) < 0.001 \
+		and absf(circle.rotation.z) < 0.001 \
+		and circle.global_position.y > 0.0 \
+		and circle.global_position.y < 0.1
+	if ok:
+		print("[SMOKE] círculo central deitado no gramado")
+	else:
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: círculo central fora do plano do campo")
+
+
+## Cenário determinístico de defesa: bola mansa chegando no goleiro tem de ser
+## agarrada, acompanhar as mãos e voltar ao campo sozinha depois da posse.
+func _smoke_check_goalkeeper() -> void:
+	var gk: Player = null
+	var other_gk: Player = null
+	for p in players:
+		if p.is_gk():
+			if p.team == 0:
+				gk = p
+			else:
+				other_gk = p
+	if gk == null:
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: goleiro do time 0 não encontrado")
+		return
+
+	# cenário limpo: todo mundo na vaga (o teste roda no meio de uma partida e o
+	# goleiro pode ter sido empurrado para dentro da rede pelo lance anterior)
+	_reset_positions()
+	match_state = "play"
+	for p in players:
+		p.freeze = false
+	ball.reset_hold()
+	ball.freeze = false
+
+	var own_x := -Cfg.field_half * gk.goal_dir
+	var start_x := own_x + gk.goal_dir * 2.4
+	ball.global_position = Vector3(start_x, 0.9, 0.0)
+	ball.linear_velocity = Vector3(-gk.goal_dir * 6.5, 0.0, 0.0)
+	ball.angular_velocity = Vector3.ZERO
+	# o goleiro encara a bola: as mãos ficam no caminho da trajetória
+	gk.face_dir = Vector3(ball.global_position.x - gk.global_position.x, 0.0, 0.0).normalized()
+
+	var frames := 0
+	while not ball.is_held() and frames < 120:
+		frames += 1
+		await get_tree().physics_frame
+	if not ball.is_held():
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: goleiro não agarrou uma bola defensável (captures=%d)" % ball.captures)
+		return
+	print("[SMOKE] goleiro agarrou a bola em %d frames" % frames)
+
+	# dois goleiros não podem segurar a mesma bola
+	if other_gk != null and ball.try_capture(other_gk):
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: segunda captura aceita com a bola já presa")
+
+	# a bola presa acompanha as mãos do goleiro
+	await get_tree().physics_frame
+	var hand_d := ball.global_position.distance_to(gk.hands_position())
+	if hand_d > 1.0:
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: bola presa não acompanha as mãos do goleiro (d=%.2f)" % hand_d)
+
+	# e é devolvida sozinha, para o campo, dentro do tempo de posse
+	var waited := 0.0
+	while ball.is_held() and waited < 4.0:
+		waited += get_physics_process_delta_time()
+		await get_tree().physics_frame
+	if ball.is_held():
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: goleiro ficou com a bola indefinidamente")
+	else:
+		var v := ball.linear_velocity
+		if v.x * gk.goal_dir <= 0.5:
+			_smoke_ok = false
+			printerr("[SMOKE] FALHA: goleiro devolveu a bola para o próprio gol")
+		print("[SMOKE] goleiro devolveu a bola em %.2fs (v=%s)" % [waited, v])
+
+	# goleiro organizado: com a bola no meio-campo ele não sai da área para
+	# perseguir a jogada (o alvo dele fica a no máximo 1,3 m da linha)
+	ball.reset_hold()
+	ball.global_position = Vector3(0.0, 0.5, 0.0)
+	ball.linear_velocity = Vector3.ZERO
+	var gk_home := -Cfg.field_half * gk.goal_dir
+	var gk_worst := 0.0
+	# pausa os eventos para o letreiro do céu não ser reaberto no meio da
+	# medição (o check do letreiro roda logo depois e exige a tela limpa)
+	var ev_enabled: bool = events.enabled
+	events.enabled = false
+	for i in 90:
+		await get_tree().physics_frame
+		gk_worst = maxf(gk_worst, absf(gk.global_position.x - gk_home))
+	events.enabled = ev_enabled
+	if gk_worst > 4.0:
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: goleiro abandonou a área (%.1f m da linha)" % gk_worst)
+	else:
+		print("[SMOKE] goleiro fica na área com a bola no meio (máx %.1f m da linha)" % gk_worst)
+
+	# kickoff/reinício limpam a posse
+	ball.try_capture(gk)
+	_reset_positions()
+	if ball.is_held():
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: reinício deixou a bola presa nas mãos")
+
+
+## O letreiro de eventos precisa existir, ficar acima do campo e sumir na limpeza.
+func _smoke_check_sky() -> void:
+	sky.show_active("TESTE DO CÉU", 5.0, 0.5, Color("#facc15"))
+	# o letreiro é o nó "Board" (o SkyEvents é só o contêiner na origem)
+	var board := sky.get_node_or_null("Board") as Node3D
+	var ok := false
+	var tries := 0
+	while not ok and tries < 60:
+		tries += 1
+		await get_tree().process_frame
+		ok = sky.visible and board != null and board.global_position.y > 2.0
+	sky.clear()
+	# o fade é por tempo de processo: espera até 60 frames para ele terminar
+	var fade_frames := 0
+	while sky.visible and fade_frames < 60:
+		fade_frames += 1
+		await get_tree().process_frame
+	ok = ok and not sky.visible
+	if ok:
+		print("[SMOKE] letreiro de eventos no céu aparece e limpa")
+	else:
+		_smoke_ok = false
+		printerr("[SMOKE] FALHA: letreiro do céu não aparece/limpa")
+
+
 func _smoke_finish() -> void:
 	print("[SMOKE] eventos disparados: ", events.fired_ids.keys())
+	_check_center_circle()
 
 	for id in events.all_ids():
 		if not events.fired_ids.has(id):
@@ -1193,6 +1604,10 @@ func _smoke_finish() -> void:
 
 
 func _smoke_finish_campo() -> void:
+	await _smoke_check_goalkeeper()
+	await _smoke_check_sky()
+	_check_center_circle()
+
 	var gks := 0
 	var field_team := 0
 	for p in players:
@@ -1409,7 +1824,21 @@ func _run_ui_smoke() -> void:
 	await get_tree().physics_frame
 	ok = _ui_check(not Cfg.is_two_dimensional() and absf(Cfg.field_half - Cfg.HALF_ARCADE) < 0.01, "arcade volta ao 2.5D") and ok
 	ok = _ui_check(not players[0].field_mode and ball.axis_lock_linear_z, "arcade trava a profundidade") and ok
-	ok = _ui_check(events.min_gap >= 7.9 and events.min_gap <= 8.1 and events.warn_time <= 2.0, "cadência de eventos 8-12 s com aviso curto") and ok
+	# cadência vem de Balance e a opção de ritmo multiplica o intervalo
+	var gap_scale := Settings.event_gap_scale()
+	ok = _ui_check(
+		is_equal_approx(events.min_gap, Pace.EVENT_MIN_GAP * gap_scale)
+		and is_equal_approx(events.max_gap, Pace.EVENT_MAX_GAP * gap_scale)
+		and is_equal_approx(events.warn_time, Pace.EVENT_WARN),
+		"cadência de eventos 12-18 s com 2,4 s de aviso"
+	) and ok
+	# ritmo: os números de balanceamento não podem voltar a disparar sem alguém notar
+	ok = _ui_check(
+		Player.BASE_SPEED <= 5.0 and Ball.MAX_SPEED <= 16.0
+		and Player.TACKLE_SPEED <= 8.5 and Pace.SWITCH_MARGIN >= 2.0
+		and Pace.TURBO_SPEED_MULT <= 1.5,
+		"ritmo contido (jogador <= 5 m/s, bola <= 16 m/s, troca com histerese)"
+	) and ok
 	ok = _ui_check(debug != null, "ferramenta de debug disponível") and ok
 
 	start_match(MODE_LOCAL)
@@ -1481,9 +1910,15 @@ func _run_ui_smoke() -> void:
 	ok = _ui_check(Settings.conflict_for("p1_jump", KEY_ESCAPE) == "PAUSA", "tecla reservada e recusada") and ok
 	Settings.set_binding("p1_kick", old_key)
 
-	# controles do 5x5: profundidade existe e PULAR saiu de W
+	# controles padrão: WASD para o corpo, ESPAÇO para chutar
 	ok = _ui_check(InputMap.has_action("p1_up") and InputMap.has_action("p1_down"), "ações de profundidade existem no InputMap") and ok
-	ok = _ui_check(Settings.key_for("p1_jump") == KEY_E and Settings.key_for("p1_up") == KEY_W, "PULAR é E e W virou profundidade") and ok
+	ok = _ui_check(Settings.key_for("p1_left") == KEY_A and Settings.key_for("p1_right") == KEY_D, "A/D movem o jogador 1") and ok
+	ok = _ui_check(Settings.key_for("p1_jump") == KEY_W, "PULAR é W") and ok
+	ok = _ui_check(Settings.key_for("p1_kick") == KEY_SPACE, "CHUTAR é ESPAÇO") and ok
+	ok = _ui_check(Settings.key_for("p1_tackle") == KEY_S, "CARRINHO é S (não SHIFT)") and ok
+	ok = _ui_check(Settings.key_for("p1_up") == KEY_UP and Settings.key_for("p1_down") == KEY_DOWN, "profundidade do 5x5 fica nas setas") and ok
+	ok = _ui_check(Settings.key_for("p2_left") == KEY_LEFT and Settings.key_for("p2_jump") == KEY_UP and Settings.key_for("p2_tackle") == KEY_CTRL, "controles do jogador 2 preservados") and ok
+	ok = _ui_check(Settings.conflict_for("p2_jump", KEY_UP) == "", "profundidade do P1 não conflita com o P2") and ok
 
 	# as opções precisam mudar o jogo, não só ficar salvas
 	Settings.set_value("video/ui_scale", 1.15)
@@ -1529,7 +1964,53 @@ func _run_ui_smoke() -> void:
 	events.reset()
 	await get_tree().physics_frame
 	ok = _ui_check(events.active.is_empty() and _world_is_clean(), "combo é limpo por inteiro") and ok
+
+	# combos não podem juntar eventos que se anulam (bola de borracha + bola de
+	# chumbo) nem empilhar o mesmo efeito; sorteia vários e confere todos
+	var pairs_ok := true
+	events.combo_chance = 1.0
+	for i in 12:
+		events.reset()
+		events._queue_new()
+		for a in events.pending:
+			for b in events.pending:
+				if a != b and b.id in EventManager.INCOMPATIBLE.get(a.id, []):
+					pairs_ok = false
+					printerr("[SMOKE-UI] combo incompatível: ", a.id, " + ", b.id)
+	events.pending.clear()
 	events.combo_chance = Settings.event_combo_chance()
+	ok = _ui_check(pairs_ok, "combo não junta eventos incompatíveis") and ok
+
+	# migração de configuração antiga (v3): SHIFT vira S, PULAR volta a W e a
+	# profundidade vai para as setas, sem apagar remapeamentos nem preferências.
+	var backup_data := {}
+	for key in GameSettings.DEFAULTS.keys():
+		backup_data[key] = Settings.get_value(key)
+	var backup_bindings := Settings.bindings.duplicate(true)
+
+	var legacy := ConfigFile.new()
+	legacy.set_value("meta", "version", 3)
+	legacy.set_value("settings", "audio/master", 0.42)
+	legacy.set_value("keys", "p1_jump", KEY_E)
+	legacy.set_value("keys", "p1_tackle", KEY_SHIFT)
+	legacy.set_value("keys", "p1_up", KEY_W)
+	legacy.set_value("keys", "p1_down", KEY_S)
+	legacy.set_value("keys", "p1_kick", KEY_K)
+	legacy.save(GameSettings.CONFIG_PATH)
+	Settings.load_settings()
+	ok = _ui_check(Settings.key_for("p1_jump") == KEY_W, "migração devolve PULAR para W") and ok
+	ok = _ui_check(Settings.key_for("p1_tackle") == KEY_S, "migração troca SHIFT por S no carrinho") and ok
+	ok = _ui_check(Settings.key_for("p1_up") == KEY_UP and Settings.key_for("p1_down") == KEY_DOWN, "migração leva a profundidade para as setas") and ok
+	ok = _ui_check(Settings.key_for("p1_kick") == KEY_K, "migração preserva remapeamento intencional") and ok
+	ok = _ui_check(absf(Settings.master_volume() - 0.42) < 0.001, "migração não mexe nas outras preferências") and ok
+
+	# devolve as preferências reais de quem está rodando o teste
+	for key in backup_data.keys():
+		Settings.set_value(key, backup_data[key])
+	Settings.bindings = backup_bindings
+	Settings.apply_input_map(false, true)
+	Settings.save_settings()
+	ok = _ui_check(Settings.key_for("p1_jump") == KEY_W, "configuração restaurada depois do teste") and ok
 
 	_shutdown_audio()
 	ok = _ui_check(sfx.streams.is_empty(), "audio e liberado no encerramento") and ok

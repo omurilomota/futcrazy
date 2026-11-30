@@ -27,6 +27,9 @@ const AD_COLORS := [
 
 var ground_mat: PhysicsMaterial
 var brand_label: Label3D
+## Círculo central, guardado para o overlay de debug e para os testes conferirem
+## que ele está deitado no gramado.
+var center_circle: MeshInstance3D
 
 var _flags: Array[Node3D] = []
 var _scoreboard_parts: Array[Node3D] = []
@@ -155,16 +158,19 @@ func _build_ground(h: float, hz: float) -> void:
 	var ring_mesh := MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	var circle := minf(2.4, hz - 1.4)
-	torus.inner_radius = circle - 0.07
+	# TorusMesh já nasce deitado no plano XZ (o tubo gira em torno de Y). Girar
+	# em X aqui deixava o círculo em pé, cortando o gramado. A espessura (0,14 m)
+	# é a mesma das linhas para a marcação ler como um desenho só.
+	torus.inner_radius = circle - 0.14
 	torus.outer_radius = circle
-	torus.rings = 40
+	torus.rings = 48
 	torus.ring_segments = 4
 	ring_mesh.mesh = torus
 	ring_mesh.material_override = Art.flat(Color("#eef4e9"), 0.85)
-	ring_mesh.rotation.x = PI * 0.5
-	ring_mesh.position = Vector3(0.0, 0.014, 0.0)
+	ring_mesh.position = Vector3(0.0, 0.016, 0.0)
 	ring_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring_mesh)
+	center_circle = ring_mesh
 
 	# áreas proporcionais à boca do gol
 	var box_depth := minf(4.6, hz * 0.95)
@@ -759,6 +765,7 @@ func clear() -> void:
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
+	center_circle = null
 	_flags.clear()
 	_cheer_nodes.clear()
 	_scoreboard_parts.clear()
