@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://cr0rekxq8f5p"
-path="res://.godot/imported/squeak.wav-90efc3bdd15fbffbfe811a59dc584bf3.sample"
+uid="uid://bshxfdcv6tuin"
+path="res://.godot/imported/toot.wav-dee65f19ae865fab9f98d8a3d6bb412a.sample"
 
 [deps]
 
-source_file="res://assets/audio/squeak.wav"
-dest_files=["res://.godot/imported/squeak.wav-90efc3bdd15fbffbfe811a59dc584bf3.sample"]
+source_file="res://assets/audio/toot.wav"
+dest_files=["res://.godot/imported/toot.wav-dee65f19ae865fab9f98d8a3d6bb412a.sample"]
 
 [params]
 

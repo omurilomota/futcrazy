@@ -5,6 +5,16 @@ extends RigidBody3D
 ## o corpo é um RigidBody3D controlado por velocidade + torque, então
 ## empurrões, tombos e cambaleios saem de graça da simulação.
 ##
+## Movimento: no arcade o Z é travado (2.5D); no 5x5 o corpo anda no plano XZ
+## (set_field_mode). O mesmo código atende os dois modos — só as travas mudam.
+##
+## Reação a pancadas: três níveis em vez de um stun binário.
+##   Stance.WOBBLE      cambaleia, mantém o controle (impacto comum)
+##   Stance.OFF_BALANCE perde o controle e pode cair de lado (impacto médio)
+##   Stance.DOWN        queda completa, curta e com levantada física
+## O tempo máximo caído é MAX_DOWN_TIME e existe uma válvula de escape
+## (_emergency_recover) para nenhum jogador ficar preso no chão.
+##
 ## Visual modular procedural (uniforme, meias, chuteiras, cabelo, rosto, luvas de
 ## goleiro) com animação de personalidade: respira, olha em volta e comemora.
 ## Modificadores de evento são multiplicativos por id, então eventos simultâneos
@@ -15,21 +25,35 @@ const BASE_TORSO_H := 1.0
 const BASE_LEG_LEN := 0.5
 const BASE_MASS := 10.0
 
-const BASE_SPEED := 7.2
-const JUMP_SPEED := 9.6
-const KICK_CD := 0.30
-const KICK_RANGE := 1.55
-const KICK_POWER := 9.0
-const KICK_LIFT := 0.5
-const TACKLE_CD := 0.85
-const TACKLE_SPEED := 13.0
-const TACKLE_WINDOW := 0.28
-const SHOVE_IMPULSE := 70.0
+# ritmo vem de Balance (fonte única); os nomes ficam aqui para o resto do
+# arquivo e para os testes continuarem lendo Player.BASE_SPEED etc.
+const Pace := preload("res://scripts/balance.gd")
+const BASE_SPEED := Pace.PLAYER_SPEED
+const JUMP_SPEED := Pace.JUMP_SPEED
+const KICK_CD := Pace.KICK_CD
+const KICK_RANGE := Pace.KICK_RANGE
+const KICK_POWER := Pace.KICK_POWER
+const KICK_LIFT := Pace.KICK_LIFT
+const TACKLE_CD := Pace.TACKLE_CD
+const TACKLE_SPEED := Pace.TACKLE_SPEED
+const TACKLE_WINDOW := Pace.TACKLE_WINDOW
+const SHOVE_IMPULSE := Pace.SHOVE_IMPULSE
 
 const UPRIGHT_K := 120.0
 const UPRIGHT_C := 14.0
 
-const HAIR_COLORS := [Color("#2b2b33"), Color("#5b3a1e"), Color("#d9b45b"), Color("#7c2d12")]
+## Limiares (em impulso) que decidem o estado depois de uma pancada.
+const IMPACT_WOBBLE := Pace.IMPACT_WOBBLE
+const IMPACT_OFF_BALANCE := Pace.IMPACT_OFF_BALANCE
+## Ninguém fica caído mais que isso: o jogo é comédia, não punição.
+const MAX_DOWN_TIME := Pace.MAX_DOWN_TIME
+
+## Tetos de segurança. Eventos mudam o tamanho do colisor no meio de uma disputa;
+## sem esses limites, uma sobreposição profunda pode lançar o corpo a quilômetros
+## de distância (já aconteceu em teste).
+const MAX_SPEED_LIMIT := Pace.MAX_SPEED_LIMIT
+const MAX_SPIN_LIMIT := Pace.MAX_SPIN_LIMIT
+
 
 var game: Node
 var team := 0
@@ -43,8 +67,14 @@ var variant := 0
 
 ## Papel no time: "field" (linha) ou "gk" (goleiro, só no campo todo).
 var role := "field"
-var home_x := 0.0
+## Posição de formação no plano XZ. home_pos.z fica 0 no arcade.
+var home_pos := Vector3.ZERO
+## Direção para onde o corpo está virado no plano XZ (visual e chute).
+var face_dir := Vector3(1.0, 0.0, 0.0)
 var marker: MeshInstance3D
+## Anel no chão sob o jogador controlado: no 5x5 isométrico o anel se lê de
+## longe e não cobre a bola nem os efeitos dos eventos, que ficam no ar.
+var marker_ring: MeshInstance3D
 var cap: MeshInstance3D
 var _marker_y := 1.0
 
@@ -54,17 +84,41 @@ var action_prefix := "p1"
 
 var modifiers: Dictionary = {}
 
+## Movimento bidimensional ligado? (5x5) — muda as travas de eixo do corpo.
+var field_mode := false
+
 # comandos (escritos pelo teclado ou pelo BotBrain)
 var input_move := 0.0
+var input_move_z := 0.0
 var want_jump := false
 var want_kick := false
 var want_tackle := false
+## Goleiro quer agarrar a bola com as mãos neste frame (decidido pelo BotBrain).
+var want_catch := false
+## Multiplicador do próximo chute. 1,0 para humanos; o cérebro do bot usa menos
+## fora da zona de ataque para conduzir a bola em vez de espancá-la.
+var kick_power_scale := 1.0
+## Bola presa nas mãos (defesa do goleiro). Mantido pela Ball.
+var holding_ball := false
 
 # estado de ação
+enum Stance { STEADY, WOBBLE, OFF_BALANCE, DOWN }
+
 var grounded := false
+var stance := Stance.STEADY
+var stance_left := 0.0
+## Tempo restante até conseguir se levantar (ver MAX_DOWN_TIME).
 var stun_left := 0.0
+# métricas de diagnóstico (lidas pelos smoke tests e pela ferramenta de debug)
+var falls := 0
+var down_time := 0.0
+var uncontrolled_time := 0.0
+var hard_recoveries := 0
 var kick_cd_left := 0.0
 var tackle_cd_left := 0.0
+var catch_cd_left := 0.0
+## Animação curta de defesa (esticada do goleiro).
+var _save_t := 0.0
 var tackle_window := 0.0
 var kick_anim := 0.0
 
@@ -76,7 +130,6 @@ var _jump_latch := false
 var _jump_hold := false
 var _squash := 0.0
 var _run_phase := 0.0
-var _tilt_time := 0.0
 var _flail_t := 0.0
 var _idle_t := 0.0
 var _idle_phase := 0.0
@@ -108,6 +161,12 @@ var sleeve_r: MeshInstance3D
 var hand_l: MeshInstance3D
 var hand_r: MeshInstance3D
 var mouth: MeshInstance3D
+var crest: MeshInstance3D
+var crest_accent: MeshInstance3D
+var sock_band_l: MeshInstance3D
+var sock_band_r: MeshInstance3D
+var toe_l: MeshInstance3D
+var toe_r: MeshInstance3D
 var brow_l: MeshInstance3D
 var brow_r: MeshInstance3D
 var ear_l: MeshInstance3D
@@ -127,10 +186,14 @@ func setup(g: Node, team_id: int, human: bool, role_name := "field") -> void:
 	color_body = Cfg.TEAM_A_COLOR if team_id == 0 else Cfg.TEAM_B_COLOR
 	goal_dir = 1.0 if team_id == 0 else -1.0
 	facing = goal_dir
+	face_dir = Vector3(goal_dir, 0.0, 0.0)
 	_idle_phase = randf() * TAU
 
 	mass = BASE_MASS
 	gravity_scale = 1.0
+	# nunca dormir: um corpo adormecido ignora torque de equilíbrio e pode
+	# congelar no ar depois de um teleporte de kickoff (bug real de física)
+	can_sleep = false
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	continuous_cd = true
 	contact_monitor = true
@@ -152,7 +215,24 @@ func setup(g: Node, team_id: int, human: bool, role_name := "field") -> void:
 	_built = true
 
 	if not is_human:
-		brain = BotBrain.new(role, home_x)
+		brain = BotBrain.new(role, Vector2(home_pos.x, home_pos.z))
+
+
+## Liga/desliga o movimento no plano XZ. O arcade continua um jogo 2.5D:
+## sem profundidade, o corpo só pode andar e tombar no plano da tela.
+func set_field_mode(enabled: bool) -> void:
+	field_mode = enabled
+	axis_lock_linear_z = not enabled
+	axis_lock_angular_x = not enabled
+	axis_lock_angular_y = true
+	if not enabled:
+		var v := linear_velocity
+		v.z = 0.0
+		linear_velocity = v
+		var w := angular_velocity
+		w.x = 0.0
+		angular_velocity = w
+		global_position.z = 0.0
 
 
 # ---------------------------------------------------------------- construção
@@ -184,7 +264,9 @@ func _mat(color: Color, rough := 0.9) -> StandardMaterial3D:
 
 
 func _build_visuals() -> void:
-	var skin := Color("#f0bd93")
+	# pele e cabelo variam por jogador: o elenco deixa de ser um clone azul
+	var skin: Color = Art.SKIN_TONES[variant % Art.SKIN_TONES.size()]
+	var hair_col: Color = Art.HAIR_COLORS[(variant * 3) % Art.HAIR_COLORS.size()]
 	var team_light := color_body.lightened(0.22)
 	var team_dark := color_body.darkened(0.45)
 
@@ -233,15 +315,29 @@ func _build_visuals() -> void:
 		head_root.add_child(ear)
 
 	var eye_mat := _mat(Color("#1b1b22"), 0.3)
+	var sclera_mat := _mat(Color("#fbf8f1"), 0.45)
 	for sx in [-1.0, 1.0]:
+		# esclera + pupila: o olhar fica legível de longe
+		var sclera := MeshInstance3D.new()
+		var ss := SphereMesh.new()
+		ss.radius = 0.075
+		ss.height = 0.15
+		ss.radial_segments = 10
+		ss.rings = 5
+		sclera.mesh = ss
+		sclera.position = Vector3(0.105 * sx, 0.05, 0.232)
+		sclera.scale = Vector3(1.0, 1.05, 0.7)
+		sclera.material_override = sclera_mat
+		head_root.add_child(sclera)
+
 		var eye := MeshInstance3D.new()
 		var es := SphereMesh.new()
-		es.radius = 0.058
-		es.height = 0.116
+		es.radius = 0.045
+		es.height = 0.09
 		es.radial_segments = 8
 		es.rings = 4
 		eye.mesh = es
-		eye.position = Vector3(0.105 * sx, 0.05, 0.245)
+		eye.position = Vector3(0.105 * sx, 0.05, 0.268)
 		eye.material_override = eye_mat
 		head_root.add_child(eye)
 
@@ -252,12 +348,27 @@ func _build_visuals() -> void:
 		brow.mesh = bs
 		brow.position = Vector3(0.105 * sx, 0.135, 0.262)
 		brow.rotation.z = -0.16 * sx
-		brow.material_override = _mat(HAIR_COLORS[variant % HAIR_COLORS.size()].darkened(0.15), 0.8)
+		brow.material_override = _mat(hair_col.darkened(0.15), 0.8)
 		head_root.add_child(brow)
 		if sx < 0.0:
 			brow_l = brow
 		else:
 			brow_r = brow
+
+	# escudo do time no peito (identidade fictícia, nada de marca real)
+	crest = MeshInstance3D.new()
+	var crest_box := BoxMesh.new()
+	crest_box.size = Vector3(0.19, 0.23, 0.03)
+	crest.mesh = crest_box
+	crest.material_override = _mat(Color("#f7f3e6"), 0.55)
+	rig.add_child(crest)
+
+	crest_accent = MeshInstance3D.new()
+	var acc_box := BoxMesh.new()
+	acc_box.size = Vector3(0.075, 0.15, 0.02)
+	crest_accent.mesh = acc_box
+	crest_accent.material_override = _mat(color_body.darkened(0.12), 0.55)
+	rig.add_child(crest_accent)
 
 	var nose := MeshInstance3D.new()
 	var ns := SphereMesh.new()
@@ -322,6 +433,19 @@ func _build_visuals() -> void:
 		sole.material_override = _mat(Color("#f8fafc"), 0.4)
 		(leg_l if sole == sole_l else leg_r).add_child(sole)
 
+	# biqueira clara e faixa da meia: detalhes que dão acabamento ao uniforme
+	toe_l = MeshInstance3D.new()
+	toe_r = MeshInstance3D.new()
+	for toe in [toe_l, toe_r]:
+		toe.material_override = _mat(Color("#f1ede1"), 0.55)
+		(leg_l if toe == toe_l else leg_r).add_child(toe)
+
+	sock_band_l = MeshInstance3D.new()
+	sock_band_r = MeshInstance3D.new()
+	for band in [sock_band_l, sock_band_r]:
+		band.material_override = _mat(color_body.lightened(0.55), 0.7)
+		(leg_l if band == sock_band_l else leg_r).add_child(band)
+
 	# ---------------------------------------------------------------- braços
 	arm_l = Node3D.new()
 	arm_r = Node3D.new()
@@ -354,66 +478,120 @@ func _build_visuals() -> void:
 
 
 func _build_hair() -> void:
-	var hair_col: Color = HAIR_COLORS[variant % HAIR_COLORS.size()]
+	var hair_col: Color = Art.HAIR_COLORS[(variant * 3) % Art.HAIR_COLORS.size()]
 	var hair_mat := _mat(hair_col, 0.85)
-	var style := variant % 4
+	var style := variant % 6
 
-	if style == 0:
-		# tampa clássica
-		var cap_mesh := MeshInstance3D.new()
-		var hm := SphereMesh.new()
-		hm.radius = 0.305
-		hm.height = 0.61
-		hm.radial_segments = 14
-		hm.rings = 6
-		cap_mesh.mesh = hm
-		cap_mesh.position = Vector3(0.0, 0.06, -0.02)
-		cap_mesh.scale = Vector3(1.02, 0.62, 1.02)
-		cap_mesh.material_override = hair_mat
-		hair_group.add_child(cap_mesh)
-	elif style == 1:
-		# espetado
-		for i in 5:
-			var spike := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.0
-			cm.bottom_radius = 0.075
-			cm.height = 0.22
-			cm.radial_segments = 6
-			spike.mesh = cm
-			var a := TAU * float(i) / 5.0
-			spike.position = Vector3(cos(a) * 0.15, 0.27, sin(a) * 0.15 - 0.02)
-			spike.rotation.z = cos(a) * 0.35
-			spike.rotation.x = -sin(a) * 0.35
-			spike.material_override = hair_mat
-			hair_group.add_child(spike)
-	else:
-		# cacheado / black power
-		var count := 5 if style == 2 else 4
-		for i in count:
-			var curl := MeshInstance3D.new()
-			var cs := SphereMesh.new()
-			cs.radius = 0.14 if style == 2 else 0.17
-			cs.height = cs.radius * 2.0
-			cs.radial_segments = 10
-			cs.rings = 6
-			curl.mesh = cs
-			var a := TAU * float(i) / float(count) + 0.4
-			curl.position = Vector3(cos(a) * 0.16, 0.20, sin(a) * 0.14 - 0.02)
-			curl.material_override = hair_mat
-			hair_group.add_child(curl)
-		if style == 3:
+	match style:
+		0:
+			# tampa clássica
+			var cap_mesh := MeshInstance3D.new()
+			var hm := SphereMesh.new()
+			hm.radius = 0.305
+			hm.height = 0.61
+			hm.radial_segments = 14
+			hm.rings = 6
+			cap_mesh.mesh = hm
+			# topo da cabeça, sem descer até os olhos (a tampa antiga virava viseira)
+			cap_mesh.position = Vector3(0.0, 0.19, -0.02)
+			cap_mesh.scale = Vector3(1.02, 0.52, 1.02)
+			cap_mesh.material_override = hair_mat
+			hair_group.add_child(cap_mesh)
+		1:
+			# espetado
+			for i in 5:
+				var spike := MeshInstance3D.new()
+				var cm := CylinderMesh.new()
+				cm.top_radius = 0.0
+				cm.bottom_radius = 0.075
+				cm.height = 0.24
+				cm.radial_segments = 6
+				spike.mesh = cm
+				var a := TAU * float(i) / 5.0
+				spike.position = Vector3(cos(a) * 0.15, 0.29, sin(a) * 0.14 - 0.02)
+				spike.rotation.z = cos(a) * 0.35
+				spike.rotation.x = -sin(a) * 0.35
+				spike.material_override = hair_mat
+				hair_group.add_child(spike)
+		2:
+			# black power
+			for i in 6:
+				var curl := MeshInstance3D.new()
+				var cs := SphereMesh.new()
+				cs.radius = 0.145
+				cs.height = 0.29
+				cs.radial_segments = 10
+				cs.rings = 6
+				curl.mesh = cs
+				var a := TAU * float(i) / 6.0
+				curl.position = Vector3(cos(a) * 0.15, 0.23, sin(a) * 0.13 - 0.02)
+				curl.material_override = hair_mat
+				hair_group.add_child(curl)
+		3:
+			# moicano
+			for i in 5:
+				var mohawk := MeshInstance3D.new()
+				var mc := CylinderMesh.new()
+				mc.top_radius = 0.0
+				mc.bottom_radius = 0.06
+				mc.height = 0.30
+				mc.radial_segments = 6
+				mohawk.mesh = mc
+				mohawk.position = Vector3(0.0, 0.30, -0.16 + float(i) * 0.08)
+				mohawk.scale = Vector3(0.55, 1.0, 1.0)
+				mohawk.rotation.x = (float(i) - 2.0) * 0.08
+				mohawk.material_override = hair_mat
+				hair_group.add_child(mohawk)
+		4:
+			# coque
+			var bun_cap := MeshInstance3D.new()
+			var hm2 := SphereMesh.new()
+			hm2.radius = 0.302
+			hm2.height = 0.60
+			hm2.radial_segments = 14
+			hm2.rings = 6
+			bun_cap.mesh = hm2
+			bun_cap.position = Vector3(0.0, 0.20, -0.03)
+			bun_cap.scale = Vector3(1.0, 0.50, 1.0)
+			bun_cap.material_override = hair_mat
+			hair_group.add_child(bun_cap)
+			var bun := MeshInstance3D.new()
+			var bs := SphereMesh.new()
+			bs.radius = 0.115
+			bs.height = 0.23
+			bs.radial_segments = 10
+			bs.rings = 6
+			bun.mesh = bs
+			bun.position = Vector3(0.0, 0.24, -0.25)
+			bun.material_override = hair_mat
+			hair_group.add_child(bun)
 			# faixa de capitão
-			var band_mesh := MeshInstance3D.new()
+			var hb := MeshInstance3D.new()
 			var bm := CylinderMesh.new()
-			bm.top_radius = 0.315
-			bm.bottom_radius = 0.315
-			bm.height = 0.055
+			bm.top_radius = 0.305
+			bm.bottom_radius = 0.305
+			bm.height = 0.05
 			bm.radial_segments = 16
-			band_mesh.mesh = bm
-			band_mesh.position = Vector3(0.0, 0.10, 0.0)
-			band_mesh.material_override = _mat(Color("#f8fafc"), 0.5)
-			hair_group.add_child(band_mesh)
+			hb.mesh = bm
+			hb.position = Vector3(0.0, 0.12, 0.0)
+			hb.material_override = _mat(Color("#f8fafc"), 0.5)
+			hair_group.add_child(hb)
+		5:
+			# careca de barba: contraponto aos cabelos
+			var beard := MeshInstance3D.new()
+			var bb := BoxMesh.new()
+			bb.size = Vector3(0.34, 0.18, 0.22)
+			beard.mesh = bb
+			beard.position = Vector3(0.0, -0.19, 0.16)
+			beard.material_override = hair_mat
+			hair_group.add_child(beard)
+			var stache := MeshInstance3D.new()
+			var sb := BoxMesh.new()
+			sb.size = Vector3(0.16, 0.04, 0.03)
+			stache.mesh = sb
+			stache.position = Vector3(0.0, -0.07, 0.29)
+			stache.material_override = hair_mat
+			hair_group.add_child(stache)
 
 
 # ------------------------------------------------------------------ medidas
@@ -566,6 +744,28 @@ func _rebuild() -> void:
 		s.mesh = sole
 		s.position = Vector3(0.0, -leg_len + 0.018 * size, leg_radius * 1.0)
 
+	# biqueira e faixa da meia
+	var toe_mesh := BoxMesh.new()
+	toe_mesh.size = Vector3(foot_size.x * 0.98, foot_size.y * 0.85, foot_size.z * 0.30)
+	for toe in [toe_l, toe_r]:
+		toe.mesh = toe_mesh
+		toe.position = Vector3(0.0, -leg_len + foot_size.y * 0.5, leg_radius * 1.0 + foot_size.z * 0.36)
+
+	var band_mesh := CylinderMesh.new()
+	band_mesh.top_radius = leg_radius * 1.08
+	band_mesh.bottom_radius = leg_radius * 1.08
+	band_mesh.height = 0.075 * size
+	band_mesh.radial_segments = 10
+	for band in [sock_band_l, sock_band_r]:
+		band.mesh = band_mesh
+		band.position = Vector3(0.0, -leg_len + sock_h - 0.03 * size, 0.0)
+
+	# escudo no peito
+	crest.scale = Vector3.ONE * size
+	crest.position = Vector3(0.0, hip_y + torso_h * 0.63, r * 0.86)
+	crest_accent.scale = Vector3.ONE * size
+	crest_accent.position = crest.position + Vector3(0.0, 0.0, r * 0.03)
+
 	# braços
 	var arm_len: float = 0.6 * size
 	var arm_radius: float = clampf(r * 0.21, 0.04, 0.4)
@@ -602,6 +802,7 @@ func _rebuild() -> void:
 	_marker_y = half + head_r * 2.0 + 0.65
 	if marker != null:
 		marker.position = Vector3(0.0, _marker_y, 0.0)
+	_place_marker_ring()
 
 
 # ---------------------------------------------------------------- loop físico
@@ -612,6 +813,8 @@ func _physics_process(delta: float) -> void:
 
 	kick_cd_left = maxf(0.0, kick_cd_left - delta)
 	tackle_cd_left = maxf(0.0, tackle_cd_left - delta)
+	catch_cd_left = maxf(0.0, catch_cd_left - delta)
+	_save_t = maxf(0.0, _save_t - delta)
 	tackle_window = maxf(0.0, tackle_window - delta)
 	kick_anim = maxf(0.0, kick_anim - delta * 4.5)
 	_celebrate_t = maxf(0.0, _celebrate_t - delta)
@@ -621,33 +824,54 @@ func _physics_process(delta: float) -> void:
 	_update_grounded()
 	_prev_vy = vy
 
-	# aterrissagem: squash + tropeço em queda feia
-	if grounded and not was_grounded and _prev_vy < -6.0:
-		_squash = 0.2
-		if _prev_vy < -13.0:
-			stun(0.3)
-		if game != null and game.has_method("spawn_dust"):
-			game.spawn_dust(global_position + Vector3(0.0, -_cur_h * 0.5 + 0.06, 0.0), Color("#dbe7cf"), clampf(-_prev_vy * 0.9, 5.0, 16.0), clampf(-_prev_vy * 0.06, 0.7, 1.4))
-		if _prev_vy < -10.0 and game != null and game.has_method("sfx_play"):
-			game.sfx_play("bounce", -14.0, 0.7)
-
+	_limit_motion()
+	_landing_feedback(was_grounded)
 	_read_input(delta)
+	_guard_invalid_state()
 
-	if stun_left > 0.0:
+	if stance == Stance.DOWN:
+		down_time += delta
+		uncontrolled_time += delta
 		stun_left = maxf(0.0, stun_left - delta)
 		_flail(delta)
+		_balance(delta)
 		_animate(delta)
-		if stun_left <= 0.0:
+		if stun_left <= 0.0 or down_time > MAX_DOWN_TIME:
 			_stand_up()
 		return
 
+	if stance != Stance.STEADY:
+		# cambaleio ainda é controlável: só desequilíbrio e queda contam como
+		# tempo sem controle (é a métrica que importa para a diversão)
+		if not is_controllable():
+			uncontrolled_time += delta
+		stance_left = maxf(0.0, stance_left - delta)
+		if stance_left <= 0.0:
+			_set_stance(Stance.STEADY)
+
 	if game != null and game.match_state == "play":
 		_move(delta)
-		_act()
+		# cambaleando ainda dá para chutar; desequilibrado, não
+		if stance != Stance.OFF_BALANCE:
+			_act()
 		_check_hits()
 	_balance(delta)
 	_bounce_if_trampoline()
 	_animate(delta)
+
+
+## Aterrissagem: poeira, squash e, se a queda foi feia, um cambaleio.
+## Antes isso chamava stun() e derrubava o jogador por qualquer tombo.
+func _landing_feedback(was_grounded: bool) -> void:
+	if not grounded or was_grounded or _prev_vy >= -6.0:
+		return
+	_squash = 0.2
+	if _prev_vy < -13.0:
+		impact(IMPACT_WOBBLE * 0.7)
+	if game != null and game.has_method("spawn_dust"):
+		game.spawn_dust(global_position + Vector3(0.0, -_cur_h * 0.5 + 0.06, 0.0), Color("#dbe7cf"), clampf(-_prev_vy * 0.9, 5.0, 16.0), clampf(-_prev_vy * 0.06, 0.7, 1.4))
+	if _prev_vy < -10.0 and game != null and game.has_method("sfx_play"):
+		game.sfx_play("bounce", -14.0, 0.7)
 
 
 func _update_grounded() -> void:
@@ -662,9 +886,14 @@ func _update_grounded() -> void:
 
 func _read_input(delta: float) -> void:
 	input_move = 0.0
+	input_move_z = 0.0
 	want_jump = false
 	want_kick = false
 	want_tackle = false
+	want_catch = false
+	# humano chuta sempre com força total; quem conduz com toque curto é o bot
+	# (e o cérebro reaplica o valor dele logo abaixo, inclusive entre decisões)
+	kick_power_scale = 1.0
 
 	if brain != null:
 		brain.think(self, game.ball if game != null else null, delta)
@@ -676,6 +905,12 @@ func _read_input(delta: float) -> void:
 		input_move -= 1.0
 	if _action_down("right"):
 		input_move += 1.0
+	if field_mode:
+		# afastar da câmera é -Z: a câmera isométrica olha o gramado de frente
+		if _action_down("up"):
+			input_move_z -= 1.0
+		if _action_down("down"):
+			input_move_z += 1.0
 	want_jump = _action_down("jump")
 	want_kick = _action_down("kick")
 	want_tackle = _action_down("tackle")
@@ -689,20 +924,49 @@ func _action_down(action: String) -> bool:
 
 
 func _move(delta: float) -> void:
-	var speed: float = BASE_SPEED * get_stat("speed")
+	# o perfil do modo (arcade / 5x5) multiplica a base
+	var speed: float = BASE_SPEED * Pace.speed_scale * get_stat("speed")
 	var steer := get_stat("steer")
-	var target := input_move * speed
-	var accel := (62.0 if grounded else 18.0) * steer
+	# cambaleando ainda anda, só que pior; desequilibrado quase não responde
+	var control := 1.0
+	if stance == Stance.WOBBLE:
+		control = 0.8
+	elif stance == Stance.OFF_BALANCE:
+		control = 0.4
+
+	var move := Vector2(input_move, input_move_z)
+	if move.length() > 1.0:
+		# diagonal não pode ser mais rápida que o eixo puro
+		move = move.normalized()
+	var target := move * speed * control
+	var accel := (Pace.PLAYER_ACCEL_GROUND if grounded else Pace.PLAYER_ACCEL_AIR) * steer * control
+	# soltou a direção no chão: freia mais forte do que acelera, senão o corpo
+	# desliza meia quadra e a mira fica imprecisa
+	if grounded and move.length() < 0.15:
+		accel *= Pace.PLAYER_BRAKE
 
 	var v := linear_velocity
-	v.x = move_toward(v.x, target, accel * delta)
+	v.x = move_toward(v.x, target.x, accel * delta)
+	if field_mode:
+		v.z = move_toward(v.z, target.y, accel * delta)
+	else:
+		v.z = 0.0
 	linear_velocity = v
 
-	if absf(input_move) > 0.1:
-		facing = signf(input_move)
+	if move.length() > 0.15:
+		# o goleiro encara a bola (quem manda no face_dir dele é o cérebro): se
+		# andar de costas virasse o corpo, as mãos apontariam para o próprio gol
+		# e a defesa agarraria o nada
+		if role != "gk":
+			face_dir = Vector3(move.x, 0.0, move.y).normalized()
+			if absf(face_dir.x) > 0.12:
+				facing = signf(face_dir.x)
+		elif absf(move.x) > 0.12:
+			facing = signf(move.x)
 		if grounded:
 			# inclina o corpo na direção da corrida: cambaleio de graça
-			apply_torque(Vector3(0.0, 0.0, -input_move * 2.6 * get_stat("wobble")))
+			var lean_axis := Vector3(-move.y, 0.0, move.x).normalized()
+			apply_torque(lean_axis * -2.6 * move.length() * get_stat("wobble"))
 
 	if want_jump and grounded and not _jump_latch:
 		v = linear_velocity
@@ -722,14 +986,71 @@ func _move(delta: float) -> void:
 
 
 func _act() -> void:
+	if want_catch:
+		_try_catch()
 	if want_kick:
 		_kick()
 	if want_tackle:
 		_tackle()
 
 
+# ----------------------------------------------------------- defesa do goleiro
+
+## Ponto entre as mãos (onde a bola fica presa na defesa). Fica na altura do
+## peito e à frente do corpo, na direção para onde o goleiro está virado.
+func hands_position() -> Vector3:
+	var dir := face_dir
+	# durante a posse as mãos ficam sempre à frente do corpo, na direção do
+	# campo: é de lá que a bola volta, mesmo que o goleiro tenha sido empurrado
+	if holding_ball:
+		dir = Vector3(goal_dir, 0.0, 0.0)
+	dir.y = 0.0
+	if dir.length() < 0.1:
+		dir = Vector3(goal_dir, 0.0, 0.0)
+	dir = dir.normalized()
+	# longe o bastante para a bola não nascer dentro do colisor do corpo (que a
+	# física resolveria com um empurrão explosivo na hora do arremesso)
+	return global_position + Vector3(0.0, _cur_h * 0.10, 0.0) + dir * (_cur_r * 1.25 + Cfg.BALL_RADIUS * 1.2)
+
+
+## Só o goleiro, só com a bola realmente ao alcance das mãos.
+func _try_catch() -> void:
+	if catch_cd_left > 0.0 or not is_gk() or game == null or game.ball == null:
+		return
+	var ball: Ball = game.ball
+	if ball.is_held():
+		return
+	# alcance generoso em volta das mãos e do corpo (as luvas cobrem a bola)
+	var body_d := (ball.global_position - global_position).length()
+	var hand_d := (ball.global_position - hands_position()).length()
+	if body_d > 1.75 and hand_d > 1.35:
+		return
+	# bola muito acima da cabeça não é defensável com as mãos
+	if ball.global_position.y > global_position.y + _cur_h * 0.62:
+		return
+	if ball.try_capture(self):
+		catch_cd_left = 1.4
+
+
+## Chamado pela bola quando a defesa acontece: congela o "esticão" do goleiro.
+func begin_hold(_ball: Ball) -> void:
+	holding_ball = true
+	_save_t = 0.45
+	_squash = 0.16
+	want_kick = false
+	want_tackle = false
+	# de frente para o campo: é para lá que a bola vai voltar, e a posição das
+	# mãos fica estável enquanto a posse durar
+	face_dir = Vector3(goal_dir, 0.0, 0.0)
+	facing = goal_dir
+
+
+func end_hold() -> void:
+	holding_ball = false
+
+
 func _kick() -> void:
-	if kick_cd_left > 0.0 or game == null or game.ball == null:
+	if holding_ball or kick_cd_left > 0.0 or game == null or game.ball == null:
 		return
 	kick_cd_left = KICK_CD * get_stat("kick_cd")
 	kick_anim = 1.0
@@ -743,13 +1064,14 @@ func _kick() -> void:
 			game.on_whiff(self)
 		return
 
-	var dir_x := facing
+	var direction := face_dir
+	var flat := Vector3(to.x, 0.0, to.z)
 	if role == "gk":
-		dir_x = goal_dir
-	elif absf(to.x) > 0.12:
-		dir_x = signf(to.x)
-	var direction := Vector3(dir_x, 0.0, 0.0)
-	var power: float = KICK_POWER * get_stat("kick_power")
+		direction = Vector3(goal_dir, 0.0, 0.0)
+	elif flat.length() > 0.12:
+		direction = flat.normalized()
+	direction.y = 0.0
+	var power: float = KICK_POWER * Pace.kick_scale * kick_power_scale * get_stat("kick_power")
 	ball.apply_central_impulse(direction * power + Vector3.UP * power * KICK_LIFT)
 	ball.squash(0.35)
 	# recuo: chutar forte desequilibra quem chutou
@@ -759,20 +1081,23 @@ func _kick() -> void:
 
 
 func _tackle() -> void:
-	if tackle_cd_left > 0.0:
+	if holding_ball or tackle_cd_left > 0.0:
 		return
 	tackle_cd_left = TACKLE_CD
 	tackle_window = TACKLE_WINDOW
 
 	if game != null and game.has_method("spawn_dust"):
-		game.spawn_dust(global_position + Vector3(-facing * 0.45, -_cur_h * 0.5 + 0.08, 0.0), Color("#dbe7cf"), 7.0, 1.1)
+		game.spawn_dust(global_position - face_dir * 0.45 + Vector3(0.0, -_cur_h * 0.5 + 0.08, 0.0), Color("#dbe7cf"), 7.0, 1.1)
 	if game != null and game.has_method("sfx_play"):
 		game.sfx_play("slide", -9.0, 0.95)
 
+	var slide := TACKLE_SPEED * get_stat("speed")
 	var v := linear_velocity
-	v.x = facing * TACKLE_SPEED * get_stat("speed")
+	v.x = face_dir.x * slide
+	if field_mode:
+		v.z = face_dir.z * slide
 	linear_velocity = v
-	apply_torque(Vector3(0.0, 0.0, -facing * 35.0))
+	apply_torque(Vector3(-face_dir.z, 0.0, face_dir.x) * -35.0)
 	_squash = 0.14
 	if game.has_method("on_tackle"):
 		game.on_tackle(self)
@@ -794,15 +1119,15 @@ func _check_hits() -> void:
 			continue
 
 		var dir := other_player.global_position - global_position
-		dir.z = 0.0
+		dir.y = 0.0
 		if dir.length() < 0.05:
-			dir = Vector3(facing, 0.0, 0.0)
+			dir = face_dir
 		dir = dir.normalized()
-		dir.y = maxf(dir.y, 0.2)
+		dir.y = 0.2
 
 		var power: float = SHOVE_IMPULSE * get_stat("kick_power") * (2.0 if in_brawl else 1.0)
 		other_player.apply_central_impulse(dir * power)
-		other_player.stun(1.2 if in_brawl else 0.7)
+		other_player.impact(power, dir)
 		other_player.knock_reaction()
 		tackle_window = 0.0
 		_squash = 0.18
@@ -811,39 +1136,141 @@ func _check_hits() -> void:
 		return
 
 
+## Assistência de equilíbrio. A força depende do estado: parado é firme,
+## cambaleando recebe ajuda extra (volta a ficar em pé), desequilibrado quase
+## não recebe nada (a queda é a piada) e caído só é amortecido.
 func _balance(delta: float) -> void:
-	if not grounded:
-		_tilt_time = 0.0
-		# no ar o giro é amortecido: quedas engraçadas, mas não impossíveis
-		apply_torque(Vector3(0.0, 0.0, -angular_velocity.z * 4.0))
+	var authority := 0.0
+	match stance:
+		Stance.STEADY:
+			authority = 1.0
+		Stance.WOBBLE:
+			authority = 1.35
+		Stance.OFF_BALANCE:
+			authority = 0.35
+		_:
+			authority = 0.0
+
+	if stance == Stance.DOWN:
+		# caído: só evita girar como um pião
+		var w := angular_velocity
+		apply_torque(-Vector3(w.x, 0.0, w.z) * 2.0)
 		return
-	var up := global_transform.basis.y
-	var tilt := atan2(up.x, up.y)
-	apply_torque(Vector3(0.0, 0.0, -tilt * UPRIGHT_K - angular_velocity.z * UPRIGHT_C))
-	if absf(tilt) > 0.9:
-		_tilt_time += delta
-		if _tilt_time > 0.5:
-			_stand_up()
+
+	if grounded:
+		_apply_upright_torque(UPRIGHT_K * authority, UPRIGHT_C * (0.7 + authority))
+		if stance == Stance.OFF_BALANCE and _tilt_angle() > 1.35:
+			# tombou de vez: vira uma queda curta em vez de ficar deitado sem controle
+			_enter_down(0.55)
 	else:
-		_tilt_time = 0.0
+		# no ar: só um leve amortecimento, para o giro não explodir
+		_apply_upright_torque(UPRIGHT_K * 0.08, 3.0)
+
+
+func _apply_upright_torque(k: float, c: float) -> void:
+	var up := global_transform.basis.y
+	var axis := up.cross(Vector3.UP)
+	var strength := axis.length()
+	if strength > 0.0001:
+		apply_torque(axis / strength * (strength * k))
+	# o giro em Y (yaw) não é tombamento: fica de fora do amortecimento
+	apply_torque(-Vector3(angular_velocity.x, 0.0, angular_velocity.z) * c)
+
+
+## Ângulo entre o topo do corpo e o mundo (0 = em pé, PI = de cabeça para baixo).
+func _tilt_angle() -> float:
+	return global_transform.basis.y.angle_to(Vector3.UP)
+
+
+## Versão pública do ângulo de inclinação (usada pelo debug e pelos testes).
+func tilt() -> float:
+	return _tilt_angle()
 
 
 func _flail(delta: float) -> void:
 	_flail_t += delta
-	if _flail_t > 0.1:
+	if _flail_t > 0.16:
 		_flail_t = 0.0
-		apply_torque(Vector3(0.0, 0.0, randf_range(-45.0, 45.0)))
+		# giro de quem está no chão: engraçado, mas sem virar um ventilador
+		apply_torque(Vector3(randf_range(-9.0, 9.0), 0.0, randf_range(-9.0, 9.0)))
 
 
+## Levantada física: impulso de quadril + torque na direção do mundo de pé.
+## Não reescreve a rotação (isso parecia teleporte); quem termina o serviço é
+## o torque de equilíbrio do estado WOBBLE.
 func _stand_up() -> void:
-	var e := global_rotation
-	global_rotation = Vector3(0.0, e.y, 0.0)
+	var up := global_transform.basis.y
+	var axis := up.cross(Vector3.UP)
+	if axis.length() > 0.02:
+		apply_torque(axis.normalized() * 52.0)
+	angular_velocity *= 0.45
+	var v := linear_velocity
+	v.y = maxf(v.y, 1.5)
+	linear_velocity = v
+	_squash = -0.15
+	down_time = 0.0
+	stun_left = 0.0
+	_set_stance(Stance.WOBBLE)
+	stance_left = 0.55
+	if game != null and game.has_method("sfx_play"):
+		game.sfx_play("whoosh", -18.0, 0.9)
+
+
+## Último recurso: corpo preso, atravessado no chão ou com posição inválida.
+## Só roda quando a recuperação normal falhou — e a contagem aparece no debug.
+func _emergency_recover() -> void:
+	hard_recoveries += 1
+	global_rotation = Vector3(0.0, global_rotation.y, 0.0)
 	angular_velocity = Vector3.ZERO
 	var v := linear_velocity
-	v.y = maxf(v.y, 4.2)
+	v.y = maxf(v.y, 3.0)
 	linear_velocity = v
-	_squash = -0.18
-	_tilt_time = 0.0
+	_squash = -0.16
+	down_time = 0.0
+	stun_left = 0.0
+	_set_stance(Stance.WOBBLE)
+	if game != null and game.has_method("sfx_play"):
+		game.sfx_play("whoosh", -18.0, 1.1)
+
+
+func _limit_motion() -> void:
+	var v := linear_velocity
+	if v.length() > MAX_SPEED_LIMIT:
+		linear_velocity = v.normalized() * MAX_SPEED_LIMIT
+	var w := angular_velocity
+	if w.length() > MAX_SPIN_LIMIT:
+		angular_velocity = w.normalized() * MAX_SPIN_LIMIT
+
+
+func _guard_invalid_state() -> void:
+	var pos := global_position
+	var escaped := absf(pos.x) > Cfg.field_half + 20.0 or absf(pos.z) > Cfg.field_half_z + 20.0 or pos.y > 30.0
+	if not pos.is_finite() or pos.y < -6.0 or escaped:
+		hard_recoveries += 1
+		global_position = Vector3(home_pos.x, 3.0, home_pos.z)
+		global_rotation = Vector3.ZERO
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		down_time = 0.0
+		stun_left = 0.0
+		_set_stance(Stance.STEADY)
+		return
+	if stance != Stance.DOWN and grounded and _tilt_angle() > 2.2:
+		_emergency_recover()
+
+
+func _set_stance(s: Stance) -> void:
+	stance = s
+	match s:
+		Stance.WOBBLE:
+			stance_left = maxf(stance_left, 0.45)
+		Stance.OFF_BALANCE:
+			stance_left = maxf(stance_left, 0.6)
+		Stance.DOWN:
+			stance_left = stun_left
+		_:
+			stance_left = 0.0
+			down_time = 0.0
 
 
 func _bounce_if_trampoline() -> void:
@@ -858,15 +1285,83 @@ func _bounce_if_trampoline() -> void:
 			game.sfx_play("bounce", -12.0, 1.6)
 
 
-func stun(seconds: float) -> void:
-	stun_left = maxf(stun_left, seconds)
+## Reação a uma pancada, em três níveis. `power` é o impulso aplicado; a
+## direção serve só para empurrar a queda no sentido do impacto.
+func impact(power: float, dir := Vector3.ZERO) -> void:
+	if stance == Stance.DOWN:
+		# já está no chão: no máximo estende um pouco a levantada
+		stun_left = maxf(stun_left, 0.45)
+		return
+	_squash = maxf(_squash, 0.18)
+	_idle_t = 0.0
+	if power >= IMPACT_OFF_BALANCE:
+		_enter_down(clampf(0.5 + power * 0.01, 0.6, MAX_DOWN_TIME), dir)
+		if game != null and game.has_method("on_big_fall"):
+			game.on_big_fall(self, power)
+	elif power >= IMPACT_WOBBLE:
+		_set_stance(Stance.OFF_BALANCE)
+		stance_left = 0.6
+	else:
+		_set_stance(Stance.WOBBLE)
+		stance_left = 0.4
+
+
+func _enter_down(seconds: float, dir := Vector3.ZERO) -> void:
+	stance = Stance.DOWN
+	stun_left = clampf(seconds, 0.3, MAX_DOWN_TIME)
+	stance_left = stun_left
+	down_time = 0.0
+	falls += 1
 	_flail_t = 0.0
+	if dir.length() > 0.01:
+		apply_central_impulse(Vector3(dir.x, 0.0, dir.z).normalized() * 1.6)
+
+
+## Força uma queda completa ( usado por eventos e testes ). O tempo é limitado.
+func stun(seconds: float) -> void:
+	_enter_down(seconds)
 
 
 ## Reação curta ao levar uma pancada: cambaleia antes de cair de vez.
 func knock_reaction() -> void:
 	_squash = 0.22
 	_idle_t = 0.0
+
+
+func is_controllable() -> bool:
+	return stance != Stance.DOWN and stance != Stance.OFF_BALANCE
+
+
+func stance_name() -> String:
+	return ["EM PÉ", "CAMBALEANDO", "DESEQUILIBRADO", "CAÍDO"][int(stance)]
+
+
+## Volta para a posição de formação e zera o estado físico (kickoff).
+func reset_for_kickoff(pos: Vector3) -> void:
+	freeze = false
+	global_position = pos
+	global_rotation = Vector3.ZERO
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	stance = Stance.STEADY
+	stance_left = 0.0
+	stun_left = 0.0
+	down_time = 0.0
+	input_move = 0.0
+	input_move_z = 0.0
+	want_kick = false
+	want_tackle = false
+	want_jump = false
+	want_catch = false
+	holding_ball = false
+	_save_t = 0.0
+	kick_cd_left = 0.0
+	tackle_cd_left = 0.0
+	catch_cd_left = 0.0
+	var toward_center := -signf(pos.x) if absf(pos.x) > 0.05 else goal_dir
+	face_dir = Vector3(toward_center, 0.0, 0.0)
+	facing = toward_center
+	rig.rotation.y = 0.0
 
 
 func celebrate(seconds := 1.6) -> void:
@@ -882,45 +1377,104 @@ func is_gk() -> bool:
 	return role == "gk"
 
 
-## Seta a seta flutuante do jogador controlado (modo campo todo).
+## Liga a marcação do jogador controlado (seta flutuante + anel no chão).
 func set_marked(v: bool) -> void:
 	if marker != null:
 		marker.visible = v
+	if marker_ring != null:
+		marker_ring.visible = v
+		if v:
+			_place_marker_ring()
+
+
+## O anel é `top_level` (não herda a rotação do corpo): deitado, ele continua
+## deitado no gramado, em vez de girar junto com o tombo.
+func _place_marker_ring() -> void:
+	if marker_ring == null:
+		return
+	# fica no gramado mesmo durante o pulo: um anel flutuando no ar confunde
+	var y: float = maxf(0.05, global_position.y - _cur_h * 0.5 + 0.05)
+	marker_ring.global_position = Vector3(global_position.x, y, global_position.z)
 
 
 func _build_marker() -> void:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("#fbbf24")
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# seta flutuante: aponta para o jogador controlado por cima da cabeça
 	marker = MeshInstance3D.new()
 	marker.name = "Marker"
 	var cm := CylinderMesh.new()
 	cm.top_radius = 0.0
-	cm.bottom_radius = 0.17
-	cm.height = 0.30
+	cm.bottom_radius = 0.22
+	cm.height = 0.38
 	cm.radial_segments = 4
 	marker.mesh = cm
 	marker.rotation.z = PI
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color("#fde68a")
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	marker.material_override = m
 	marker.visible = false
 	add_child(marker)
 
+	# anel no chão: de cima (câmera isométrica) é o sinal mais direto de "é você"
+	marker_ring = MeshInstance3D.new()
+	marker_ring.name = "MarkerRing"
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.46
+	tm.outer_radius = 0.56
+	tm.rings = 28
+	tm.ring_segments = 6
+	marker_ring.mesh = tm
+	marker_ring.material_override = m
+	marker_ring.visible = false
+	add_child(marker_ring)
+	marker_ring.top_level = true
+
 
 func _animate(delta: float) -> void:
+	if marker_ring != null and marker_ring.visible:
+		_place_marker_ring()
 	if rig == null:
 		return
 
 	_idle_t += delta
-	var spd: float = clampf(absf(linear_velocity.x) / BASE_SPEED, 0.0, 1.8)
+	var planar := Vector2(linear_velocity.x, linear_velocity.z).length()
+	var spd: float = clampf(planar / BASE_SPEED, 0.0, 1.8)
 	if grounded and spd > 0.05:
 		_run_phase += delta * (4.0 + 9.0 * spd)
+	if field_mode:
+		# no 5x5 o corpo visivelmente encara a direção da corrida
+		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(face_dir.x, face_dir.z), clampf(delta * 9.0, 0.0, 1.0))
+	else:
+		rig.rotation.y = 0.0
 	var amp := (0.75 * spd) if grounded else 0.22
 	var s := sin(_run_phase)
 
 	var idle_blend: float = clampf(1.0 - spd * 3.0, 0.0, 1.0)
 	var breathe := sin(_idle_t * 2.1 + _idle_phase) * 0.5 + 0.5
 
-	if stun_left > 0.0:
+	arm_l.rotation.x = 0.0
+	arm_r.rotation.x = 0.0
+	if holding_ball or _save_t > 0.0:
+		# defesa: braços esticados à frente, luvas em volta da bola
+		var reach := 1.45 if holding_ball else 1.45 * clampf(_save_t / 0.45, 0.3, 1.0)
+		arm_l.rotation.x = -reach
+		arm_r.rotation.x = -reach
+		arm_l.rotation.z = 0.32
+		arm_r.rotation.z = -0.32
+		head_root.rotation.x = -0.18
+		head_root.rotation.z = 0.0
+		leg_l.rotation.z = 0.0
+		leg_r.rotation.z = 0.0
+		var s2 := clampf(_squash, -0.35, 0.35)
+		rig.scale = Vector3(1.0 + s2, 1.0 - s2 * 1.2, 1.0 + s2)
+		if absf(_squash) > 0.01:
+			_squash = move_toward(_squash, 0.0, delta * 2.6)
+		if marker != null and marker.visible:
+			marker.rotation.y += delta * 2.2
+			marker.position.y = _marker_y + sin(Time.get_ticks_msec() * 0.004) * 0.07
+		return
+	if stance == Stance.DOWN:
 		s = sin(_run_phase * 4.0)
 		amp = 0.95
 		arm_l.rotation.z = 2.2 + s * 0.4

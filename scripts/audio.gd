@@ -2,7 +2,10 @@ class_name Sfx
 extends Node
 
 ## Audio do jogo: pool de AudioStreamPlayers para efeitos + torcida em loop.
-## Os .wav sao gerados por tools/gen_audio.py (sintese, nenhum asset externo).
+## Todos os sons sao **gravacoes** (CC0, Freesound) recortadas e normalizadas
+## por `tools/build_audio.py`; origem, autor e licenca de cada arquivo ficam em
+## `docs/AUDIO_ASSETS.md`. Nao ha sintese nem geracao de onda em tempo de
+## execucao: o arquivo que toca e o arquivo do repositorio.
 ##
 ## Buses: `SFX` (efeitos) e `Ambience` (torcida), ambos enviando para `Master`.
 ## Os volumes vem do gerenciador central (Settings), entao os sliders da tela de
@@ -13,9 +16,12 @@ extends Node
 ## e o Godot reporta vazamento ao sair (issue P0).
 
 const SOUND_IDS := [
-	"kick", "hit", "bounce", "whoosh", "whistle", "goal", "event", "beep", "ui",
-	"slide", "moon", "rumble", "squeak",
+	"kick", "hit", "bounce", "whoosh", "whistle", "toot", "goal", "event", "ui",
+	"slide", "moon", "rumble",
 ]
+## Dois disparos do mesmo efeito em menos de 30 ms viram um so: sem isso o
+## contato de varios corpos no mesmo frame empilha o mesmo som.
+const RETRIGGER_MS := 30
 const POOL_SIZE := 14
 const CROWD_PATH := "res://assets/audio/crowd.wav"
 
@@ -29,6 +35,7 @@ var _intensity := 0.3
 var _target := 0.3
 var _crowd_db := -60.0
 var _shutdown := false
+var _last_ms: Dictionary = {}
 
 
 func _ready() -> void:
@@ -76,6 +83,10 @@ func _start_crowd() -> void:
 func play(id: String, vol_db := 0.0, pitch := 1.0) -> void:
 	if _shutdown or not streams.has(id) or _pool.is_empty():
 		return
+	var now := Time.get_ticks_msec()
+	if now - int(_last_ms.get(id, -100000)) < RETRIGGER_MS:
+		return
+	_last_ms[id] = now
 	var ap := _pool[_next]
 	_next = (_next + 1) % _pool.size()
 	ap.stream = streams[id]
@@ -120,6 +131,7 @@ func shutdown() -> void:
 		crowd.stream = null
 	crowd = null
 	streams.clear()
+	_last_ms.clear()
 
 
 func _exit_tree() -> void:

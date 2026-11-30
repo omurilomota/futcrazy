@@ -1,275 +1,296 @@
-# FutCrazy 🥅
+# FutCrazy
 
-> **Não é um simulador de futebol. É um jogo de comédia física cujo cenário é uma partida de futebol.**
+Futebol de várzea com física solta: um jogo de comédia física cujo cenário é uma partida de
+futebol. O corpo não obedece, o gramado tem opinião e a cada poucos segundos o estádio
+anuncia mais uma regra absurda no telão do céu.
 
-Godot 4.6 · física livre estilo Gang Beasts · 2.5D (profundidade travada) · 10 eventos caóticos ·
-áudio sintetizado · campo todo com 5x5 e goleiros · interface própria de cartaz de várzea.
+Godot 4.7 · GL Compatibility · 3 modos · 13 eventos · áudio gravado (CC0) · interface
+desenhada em código.
 
-| | | |
-| --- | --- | --- |
-| ![Menu](docs/images/menu.png) | ![Campo todo](docs/images/campo.png) | ![Resultado](docs/images/resultado.png) |
-| Menu principal | Campo todo: 5x5 com goleiros | Fim de partida com estatísticas |
+> **Futebol ridículo de propósito.** O caos é a proposta: física exagerada, carrinho que leva
+> três jogadores junto, goleiro que agarra o nada. A regra que guia o projeto está em
+> [`docs/DIRECAO.md`](docs/DIRECAO.md).
 
-| | | |
-| --- | --- | --- |
-| ![Modos](docs/images/modos.png) | ![Opções](docs/images/opcoes.png) | ![Controles](docs/images/controles.png) |
-| Seleção de modo | Opções (valem de verdade) | Controles com remapeamento |
+![Partida no modo 5x5: goleiro agarrando a bola](docs/images/defesa.png)
 
-## Modos
+## 1. O jogo
 
-| Modo | Como entrar | O que é |
-| --- | --- | --- |
-| **1 x BOT** | `JOGAR` → `UM JOGADOR` | campo curto, câmera fixa, você contra um bot atrapalhado |
-| **2 JOGADORES** | `JOGAR` → `DOIS JOGADORES` | mesmo teclado, campo curto, um de cada lado |
-| **CAMPO TODO** | `JOGAR` → `CAMPO TODO` | 5x5 com goleiros, formação, troca automática de jogador e câmera aberta |
+Você não joga futebol: você tenta sobreviver a ele. O corpo é uma caixa com centro de massa
+baixo, então chutar forte empurra quem chutou, carrinho mal calculado termina em queda e a
+recuperação é física — o jogador levanta do jeito que a física deixar.
 
-No campo todo você controla sempre **o jogador azul mais perto da bola** (uma seta amarela
-marca quem está na sua mão). Os outros quatro, incluindo o goleiro, jogam sozinhos: o mais
-próximo persegue, o resto mantém a formação deslocando com a bola.
+Por cima da partida, eventos caóticos mudam as regras do mundo por alguns segundos: pernas
+três vezes maiores, gravidade lunar, campo inclinado, gramado ensaboado, invasão de um
+gigante, bola de chumbo. Eles se combinam, são anunciados no céu do estádio e acabam sozinhos.
 
-## Rodar
+**Estado atual:** jogável de ponta a ponta (três modos, goleiros com defesa de mãos, opções
+persistentes, remapeamento de teclas, quatro suítes de teste headless). Não há multiplayer
+online, nem versão publicada em loja; o projeto roda a partir do código-fonte no editor.
 
-```bash
-godot --path .          # abre o jogo no menu
-godot -e --path .       # abre no editor (a cena mostra o estádio, veja "Depurar")
-```
+![Gameplay: kickoff, chute e gol](docs/images/gameplay.gif)
 
-Requisitos: **Godot 4.6** (projeto declara `config/features = 4.6`), renderer GL Compatibility.
+## 2. Telas
 
-## Controles
+| Menu principal | Escolha de modo |
+| --- | --- |
+| ![Menu](docs/images/menu.png) | ![Modos](docs/images/modos.png) |
 
-As teclas abaixo são o padrão — todas as cinco ações de cada jogador podem ser
-**remapeadas** em `CONTROLES` (o jogo recusa teclas repetidas e teclas reservadas).
+| Campo todo (5x5) | Eventos no céu |
+| --- | --- |
+| ![Campo](docs/images/campo.png) | ![Eventos](docs/images/eventos.png) |
 
-| Ação | Jogador 1 (AZUL) | Jogador 2 (VERMELHO, 2P) |
-| --- | --- | --- |
-| Mover | `A` / `D` (no 1P também setas) | `←` / `→` |
-| Pular | `W` (no 1P também `↑`) | `↑` |
-| Chutar | `ESPAÇO` | `ENTER` |
-| Carrinho / soco | `SHIFT` | `CTRL` |
+| Partida arcade | Controles e remapeamento |
+| --- | --- |
+| ![Partida](docs/images/partida.png) | ![Controles](docs/images/controles.png) |
 
-Fixos: `ESC` pausa · `R` reinicia · `F11` tela cheia · `ENTER` confirma · `ESC` volta.
+Todas as imagens acima foram geradas pela própria build do repositório com as flags de
+captura (`--shot*`) e vivem em [`docs/images/`](docs/images). A captura do campo todo é da
+build 0.7 (ritmo novo); a de 0.6 continua em `docs/images/campo-0.6.png` para comparar o
+enquadramento e a velocidade da bola lado a lado.
 
-A dica de controles no rodapé da partida é gerada a partir das teclas configuradas, então
-remapear não deixa a ajuda mentindo.
+## 3. Funcionalidades
 
-Partida de 2 minutos (configurável). Chutar forte empurra quem chutou; pancada derruba e
-atordoa; o corpo é a piada.
+### Modos
 
-## Interface
+| Modo | Campo | Câmera | O que é |
+| --- | --- | --- | --- |
+| **1 x BOT** | 21 m | lateral, follow suave | você contra um bot atrapalhado |
+| **2 JOGADORES** | 21 m | lateral, follow suave | mesmo teclado, um de cada lado |
+| **CAMPO TODO (5x5)** | 26 x 16 m | isométrica ortográfica | dez jogadores, goleiros, profundidade real e troca automática do controlado |
 
-Todas as telas usam a mesma identidade: verde escuro de campo, creme envelhecido, amarelo de
-arbitragem, tipografia pesada de cartaz e formas de canto vivo. Tudo é desenhado por código
-(`scripts/ui/`), sem imagens de UI, fontes externas ou ícones de terceiros.
+No 5x5 a bola e os corpos andam no plano XZ: dá para correr por dentro, pela lateral e em
+diagonal. Você controla sempre o jogador azul mais próximo da bola — a seta acima da cabeça e
+o anel no gramado mostram quem está na sua mão; o resto do time — incluindo o goleiro — joga
+sozinho, com perseguição, apoio, formação deslocada e separação entre companheiros.
 
-- **Menu principal** — marca, tagline, `JOGAR`, `OPÇÕES`, `CONTROLES`, `CRÉDITOS`, `SAIR`,
-  versão discreta no rodapé e o estádio 3D ao fundo.
-- **Seleção de modo** — três cartões com nome, descrição, característica, contagem de
-  jogadores, mini-campo desenhado e estado de seleção visível.
-- **Opções** — quatro abas com controles que realmente mudam o jogo (veja abaixo).
-- **Controles** — teclas de cada jogador, remapeamento real com validação de conflito e
-  restauração do padrão.
-- **Pausa** — `CONTINUAR`, `REINICIAR PARTIDA`, `CONTROLES`, `OPÇÕES`, `VOLTAR AO MENU`,
-  com confirmação para o que descarta a partida. O relógio e a física param de verdade.
-- **Resultado** — vencedor, placar, gols, chutes, carrinhos e pancadas, com revanche.
-- **HUD** — placar de transmissão (time / número / time) com aba de cronômetro, tarja de
-  modo, banner de evento com cor, fichas de eventos ativos com tempo restante e rodapé de
-  controles.
+### Goleiros
 
-Navegação por mouse e teclado: setas/`TAB` movem o foco, `ENTER` confirma, `ESC` volta,
-com feedback visual e sonoro em cada estado (normal, hover, pressionado, foco, desabilitado).
+Goleiros são jogadores como os outros, com uma regra a mais: podem **defender com as mãos**.
 
-## Opções (todas funcionam)
+- **Captura** quando a bola está ao alcance, na altura certa e dentro da região de defesa —
+  o goleiro estica os braços, as luvas fecham em volta da bola e ela fica presa às mãos.
+- **Posse curta** de 1,35 s, com a física da bola desligada; depois ele lança para o campo na
+  direção do ataque.
+- **Rebatida** em bolas rápidas demais para agarrar: a bola sai espalmada para longe do gol.
+- **Segurança**: dois goleiros nunca seguram a mesma bola, bola presa não faz gol nem gera
+  lateral, e gol, lateral, pausa, reinício e fim de partida limpam a posse na hora.
 
-As preferências vivem em `user://futcrazy.cfg` (ConfigFile) e continuam salvas depois de
-fechar o jogo. `RESTAURAR PADRÕES` pede confirmação antes de apagar tudo.
+### Eventos
+
+A cada 12–18 s (padrão) o letreiro do céu anuncia `PREPARE-SE` por 2,4 s e o evento vale por
+8–10 s. Há 22% de chance de dois ao mesmo tempo, e o evento continua valendo depois do gol.
+Os três últimos usados ficam fora do sorteio, então nada se repete em sequência.
+
+| Evento | Efeito |
+| --- | --- |
+| PERNAS GIGANTES | pernas 3x maiores, alcance e potência de chute absurdos |
+| CABEÇÃO | cabeça enorme com colisor real e equilíbrio péssimo |
+| BOLA DE BORRACHA | bola muito mais elástica, leve e rosa |
+| CAMPO DE TRAMPOLIM | chão e jogadores quicando sem parar |
+| VELOCIDADE ABSURDA | todo mundo ~1,5× mais rápido e difícil de controlar |
+| BRIGA GENERALIZADA | `S` vira soco; a bola fica, mas ninguém quer jogar |
+| INVASÃO DOS GIGANTES | um jogador aleatório vira um gigante |
+| GRAVIDADE LUNAR | todo mundo flutua, pulos longos, bola demora a cair |
+| CAMPO INCLINADO | o gramado entorta e tudo é puxado para um lado |
+| MINIATURAS | todo mundo encolhe e a bola vira um planeta |
+| GRAMADO ENSABOADO | o chão perde atrito e os jogadores deslizam |
+| VENTANIA | um vento sorteado empurra bola e jogadores |
+| BOLA DE CHUMBO | a bola triplica de massa, para de quicar e fica cinza |
+
+Cada evento liga e desliga só o que ligou (modificadores multiplicativos por id), então
+combinações não brigam e nada fica residual ao acabar o tempo, reiniciar ou voltar ao menu.
+
+### Interface
+
+- **Placar** no canto superior esquerdo, com cronômetro e tarja do modo.
+- **Letreiro de eventos no céu** (`scripts/sky_events.gd`): nome do evento (ou combo), estado
+  e tempo restante numa faixa fina no alto do quadro, sobre a arquibancada — nunca sobre o
+  gramado.
+- **EventFeed**: cartões de transmissão com eventos e lances reais (`NA TRAVE!`,
+  `QUE PANCADA!`, `QUE DEFESA!`), no máximo três na tela.
+- **Rodapé de controles** gerado a partir das teclas configuradas, então remapear não deixa a
+  ajuda mentindo.
+- Menu, modos, opções, controles, créditos, pausa e resultado, todos desenhados por código em
+  `scripts/ui/` (sem imagens de UI, sem fontes externas).
+
+### Opções (todas funcionam)
 
 | Aba | Opção | O que muda de fato |
 | --- | --- | --- |
 | ÁUDIO | volume geral / efeitos / torcida | volume dos buses `Master`, `SFX` e `Ambience` |
 | VÍDEO | tela cheia, VSync, escala da interface | modo da janela, sincronia vertical e `content_scale_factor` |
-| ACESSIBILIDADE | tremor, flashes, partículas | multiplica o shake da câmera, o flash de tela e liga/desliga a poeira |
-| PARTIDA | duração (1/2/3 min), ritmo dos eventos, dificuldade dos bots | tempo de jogo, intervalo/combos dos eventos e a agressividade da IA |
+| ACESSIBILIDADE | tremor, flashes, partículas | shake da câmera, flash de tela e poeira |
+| PARTIDA | duração (1/2/3 min), ritmo dos eventos, dificuldade dos bots | tempo de jogo, intervalo/combos e agressividade da IA |
 
-Não existe controle de música porque o jogo não tem música — só efeitos e a ambiência do
-estádio. O ritmo dos eventos vai de `RARO` (17–27 s entre eventos) a `CAOS` (5,5–8,8 s, 60%
-de chance de combo). A dificuldade dos bots muda a perseguição, a chance de carrinho e a
-frequência com que o bot se atrapalha.
+As preferências vivem em `user://futcrazy.cfg` e continuam salvas depois de fechar o jogo.
+`RESTAURAR PADRÕES` pede confirmação antes de apagar tudo.
 
-## Eventos
+## 4. Controles
 
-A cada 10–16 s (padrão) a partida avisa (`PREPARE-SE`) e ativa um evento por tempo limitado.
-Há 35% de chance de **dois ao mesmo tempo**, e o evento **continua valendo depois do gol**.
+| Ação | Jogador 1 (AZUL) | Jogador 2 (VERMELHO, 2P) |
+| --- | --- | --- |
+| Mover para a esquerda | `A` | `←` |
+| Mover para a direita | `D` | `→` |
+| Pular | `W` | `↑` |
+| Chutar | `ESPAÇO` | `ENTER` |
+| Carrinho / ataque físico | `S` | `CTRL` |
+| Profundidade (só no 5x5) | `↑` / `↓` | — |
 
-| Evento | Efeito |
-| --- | --- |
-| PERNAS GIGANTES | pernas 3x maiores, alcance e potência de chute absurdos |
-| CABEÇÃO | cabeça enorme com colisor real, cabeçadas fortes, equilíbrio péssimo |
-| BOLA DE BORRACHA | bola muito mais elástica, leve e rosa |
-| CAMPO DE TRAMPOLIM | chão e jogadores quicando sem parar |
-| VELOCIDADE ABSURDA | todo mundo 2x mais rápido e difícil de controlar |
-| BRIGA GENERALIZADA | `SHIFT` vira soco; a bola fica no campo, mas ninguém quer jogar |
-| INVASÃO DOS GIGANTES | um jogador aleatório vira um gigante |
-| GRAVIDADE LUNAR | todo mundo flutua, pulos longos, bola demora a cair |
-| CAMPO INCLINADO | o gramado entorta e tudo é puxado para um lado |
-| MINIATURAS | todo mundo encolhe e a bola vira um planeta |
+Fixos: `ESC` pausa · `R` reinicia · `F11` tela cheia · `ENTER` confirma · `ESC` volta.
 
-Cada evento liga e desliga **só o que ligou** (modificadores multiplicativos por id), então
-combinações não brigam e nada fica residual ao acabar o tempo, reiniciar ou voltar ao menu.
+- No modo 1P as **setas** também servem como alternativa para mover (e para a profundidade no
+  5x5); no 2P elas ficam reservadas para o jogador vermelho.
+- Todas as ações de cada jogador podem ser **remapeadas** em `CONTROLES`. O jogo recusa tecla
+  repetida e tecla reservada, e avisa qual ação já usa aquela tecla.
+- Configurações antigas são migradas automaticamente: quem estava no padrão anterior
+  (`PULAR` em `E`, carrinho em `SHIFT`, profundidade em `W`/`S`) passa para o padrão novo, e
+  quem tinha remapeado à mão mantém o que escolheu.
 
-## Áudio
+## 5. Instalação e execução
 
-Todos os sons são sintetizados por `tools/gen_audio.py` (Python puro): chute, pancada,
-quique, whoosh, apito, gol com torcida, vinheta de evento, beeps, slide, gravidade lunar,
-tremor, guincho e uma ambiência de estádio em loop cuja intensidade acompanha a partida.
-Nenhum asset externo.
+Pré-requisitos:
 
-Efeitos tocam no bus `SFX` e a torcida no bus `Ambience`; os dois mandam para `Master`, que é
-o que os sliders controlam. Ao encerrar, `Sfx.shutdown()` para todos os players, solta as
-referências de stream e o jogo espera o AudioServer reciclar os playbacks antes de sair —
-sem os avisos de `AudioStreamWAV`/`AudioStreamPlaybackWAV` vazados que existiam antes.
+- **Godot 4.7** (o projeto declara `config/features = 4.7` e é verificado em `4.7.2.stable`).
+  A build padrão com renderer *GL Compatibility* já serve; não há plugin nem dependência de
+  asset store.
+- Git, para clonar.
 
 ```bash
-python3 tools/gen_audio.py            # regera assets/audio/*.wav
-godot --headless --path . --import    # reimporta no Godot
+git clone <url-do-repositorio> futcrazy
+cd futcrazy
+
+# abrir no editor
+godot -e --path .
+
+# rodar direto no menu
+godot --path .
 ```
 
-## Depurar
+Para entrar direto em um modo sem passar pelo menu, rode `scenes/dev/sandbox.tscn` (F6) ou
+mude `autostart_mode` no nó raiz de uma cópia de `main.tscn` no Inspector.
 
-`main.tscn` tem uma hierarquia real e inspecionável no editor:
-
-```
-Main  (game.gd)
-├─ WorldEnvironment   céu e luz ambiente
-├─ Camera             ortográfica, enquadramento do campo
-├─ Stadium  (stadium.gd)
-├─ Ball     (ball.gd)
-├─ Sfx      (audio.gd)
-├─ Events   (event_manager.gd)
-├─ Hud      (ui/hud.gd)
-└─ Menu     (ui/menu.gd)
-```
-
-`game.gd` referencia esses nós por caminho tipado (`@onready var ball: Ball = $Ball`), então
-renomear um nó na cena quebra na hora, não em silêncio.
-
-- **Jogadores** são criados em tempo de execução (2 ou 10 conforme o modo). Com o jogo
-  rodando, use **Depurador → Árvore de cena remota** e procure `T0_field_0`, `T1_gk_0`, etc.
-- **Estádio procedural**: a geometria aparece quando o jogo roda; no editor você inspeciona
-  o nó e a câmera. `game.gd`, `stadium.gd` e `ball.gd` são `@tool` para a prévia no editor.
-- **F6** roda a cena aberta — `main.tscn` (jogo), `scenes/dev/ui_gallery.tscn` (todas as
-  telas de UI) e `scenes/dev/sandbox.tscn` (entra direto em um modo).
-
-Guia completo com breakpoints, visualização de colisões, monitores, profiler e receitas:
-[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
-
-## Testes automatizados
+Na primeira execução o Godot importa os assets (`assets/models`, `assets/textures`,
+`assets/audio`, `assets/sky`). Se preferir fazer isso sem abrir a janela:
 
 ```bash
-godot --headless --path . -- --smoke        # arcade: 10 eventos, gol, tempo ereto, modo 2P
-godot --headless --path . -- --smoke-campo  # campo todo: 10 jogadores, 2 goleiros, evento, gol
-godot --headless --path . -- --smoke-ui     # UI: menu, modos, pausa, resultado, revanche,
-                                            # persistência, conflito de teclas, limpeza de
-                                            # eventos e encerramento do áudio
+godot --headless --path . --import
 ```
 
-Saem com código 1 em caso de falha e imprimem um resumo (`RESULTADO: OK`). O teste de UI
-passa pelos fluxos reais de tela e estado, sem depender de teclado ou de sorte da física.
+Exportação: o projeto não versiona presets de exportação. Para gerar um binário, instale os
+templates de exportação da mesma versão da engine e crie o preset em *Projeto → Exportar*
+(Windows Desktop ou Linux/X11). O jogo não usa nada específico de plataforma.
 
-Ferramentas de captura (salvam `.preview/preview.png`):
-
-```bash
-godot --path . -- --shot         # jogo arcade em câmera lenta
-godot --path . -- --shot-campo   # campo todo
-godot --path . -- --shot-menu    # menu principal
-godot --path . -- --shot-modes   # seleção de modo
-godot --path . -- --shot-options # opções
-godot --path . -- --shot-controls# controles
-godot --path . -- --shot-credits # créditos
-godot --path . -- --shot-pause   # pausa
-godot --path . -- --shot-result  # fim de partida
-```
-
-## Estrutura
+## 6. Estrutura do projeto
 
 ```
 main.tscn                     cena principal (hierarquia explícita de nós)
-scenes/dev/ui_gallery.tscn    todas as telas de UI, executável com F6
-scenes/dev/sandbox.tscn       herda main.tscn e entra direto no 5x5 (F6)
 project.godot                 versão, autoload Settings, GL Compatibility
-scripts/game.gd               modos, estados, gols, kickoff, câmera, integração de UI, testes
-scripts/settings.gd           configurações + persistência + InputMap (autoload Settings)
-scripts/player.gd             corpo físico, chute, carrinho, stun, papéis (linha/goleiro)
-scripts/ball.gd               bola com colisões, rastro e modificadores de evento
-scripts/bot_brain.gd          IA de linha, goleiro e níveis de dificuldade
+scripts/game.gd               modos, estados, gols, kickoff, câmera, testes headless
+scripts/player.gd             corpo físico, chute, carrinho, stun, defesa do goleiro
+scripts/ball.gd               bola, quique, rastro, posse do goleiro, modificadores
+scripts/bot_brain.gd          IA de linha e de goleiro (perseguição, apoio, captura)
 scripts/stadium.gd            estádio procedural dimensionado pelo campo
-scripts/audio.gd              pool de efeitos + torcida em loop, buses e shutdown
-scripts/fx.gd                 poeira e rastro (CPUParticles3D)
-scripts/cfg.gd                dimensões e regras globais
-scripts/event_manager.gd      aviso → ativação → duração → limpeza (+ combos e fichas do HUD)
+scripts/sky_events.gd         letreiro 3D de eventos no céu
+scripts/settings.gd           configurações, persistência e InputMap (autoload)
+scripts/audio.gd              pool de efeitos, torcida em loop, buses e shutdown
+scripts/event_manager.gd      aviso → ativação → duração → limpeza
 scripts/events/*.gd           um arquivo por evento
-scripts/ui/menu.gd            menu, modos, opções, controles, créditos, pausa, resultado
-scripts/ui/hud.gd             placar, cronômetro, banner, fichas de evento, mensagens
-scripts/ui/ui_theme.gd        paleta, tipografia e caixas da identidade visual
-scripts/ui/fc_button.gd       botão com todos os estados visuais
-scripts/ui/fc_poster.gd       fundo de cartaz desenhado por código
-scripts/ui/fc_logo.gd         marca (bola vetorial + wordmark)
-scripts/dev/ui_gallery.gd     galeria de telas (ferramenta de desenvolvimento)
-tools/gen_audio.py            síntese de todos os sons
-tools/blender/                geração dos modelos GLB
+scripts/ui/                   menu, HUD, feed, tema, botões e marca (tudo em código)
+scripts/dev/                  galeria de UI e sandbox (ferramentas de desenvolvimento)
+assets/models|textures|sky    modelos GLB, texturas e céu HDR
+assets/audio/                 gravações CC0 usadas pelo jogo (ver docs/AUDIO_ASSETS.md)
+tools/blender/                scripts que geram os modelos GLB
+tools/build_audio.py          recorta e normaliza as gravações de áudio
+docs/GDD.md                   game design document
 docs/DEVELOPMENT.md           guia de desenvolvimento e depuração
+docs/AUDIO_ASSETS.md          origem, autor e licença de cada som
+docs/images/                  capturas geradas pela própria build
+scenes/dev/                   ui_gallery.tscn e sandbox.tscn (F6)
 .github/workflows/ci.yml      importação + testes headless
 ```
 
-### Adicionar um evento
+## 7. Desenvolvimento e testes
 
-1. Crie `scripts/events/meu_evento.gd` estendendo `GameEvent`.
-2. No `apply()`, ligue o efeito (`player.add_modifier(id, {...})`, `ball.add_modifier`, `game.xxx`).
-3. No `clear()`, desligue **só** o que você ligou; se mexeu na dica do HUD, chame `game.restore_hint()`.
-4. Registre o script no `POOL` de `event_manager.gd`.
+```bash
+godot --headless --path . --import          # reimporta assets novos
+godot --headless --path . -- --smoke        # arcade: eventos, gol, 2P, tempo ereto
+godot --headless --path . -- --smoke-campo  # 5x5: elenco, goleiros, posse, letreiro, campo
+godot --headless --path . -- --smoke-fisica # física: níveis de impacto, stun, travas XZ
+godot --headless --path . -- --smoke-ui     # telas, persistência, teclas, migração, áudio
+godot --headless --path . -- --smoke-ritmo  # instrumentação: 20 s em cada modo, sem eventos
+```
 
-O gerenciador cuida de aviso, duração, combinação, limpeza e das fichas do HUD. Em caso de
-dúvida, o evento não deve depender de quantos jogadores existem: itere sempre `game.players`.
+As suítes saem com código 1 em caso de falha e imprimem `RESULTADO: OK` no fim. Elas usam
+`Engine.time_scale = 2.0` e cenários determinísticos (posição de bola, goleiro e eventos),
+então não dependem de sorte da partida.
 
-## Decisões de design
+`--smoke-ritmo` não é teste de aprovação: ele roda 20 s de bola rolando em 1xBOT e 20 s no
+5x5, **com os eventos desligados**, e imprime velocidade média/pico dos jogadores e da bola,
+quantos jogadores disputam a região da bola, o espaçamento entre companheiros, quantas trocas
+de jogador aconteceram e a contagem de chutes/carrinhos/pancadas. Serve para comparar
+mudanças de balanceamento com números em vez de impressão.
 
-- **2.5D**: rigid bodies 3D com Z travado e rotação só no plano da tela — física de verdade,
-  leitura de arcade.
-- **Corpo como piada**: caixa de colisão com centro de massa baixo + torque de reequilíbrio;
-  chutar forte empurra quem chutou.
-- **Campo todo é opcional**: o campo curto continua sendo o modo mais legível; o 5x5 existe
-  para sentir a partida de futebol com time, goleiro e lateral.
-- **Eventos independentes**: modificadores multiplicativos por id, sem conflito entre combos.
-- **UI por código, identidade única**: componentes reutilizáveis (`FcButton`, `FcPoster`,
-  `FcLogo`) e um tema só (`UiTheme`) em vez de `.tscn` por tela. Facilita os testes headless,
-  que exercitam as telas de verdade; o custo é montar a árvore em `_ready()`.
+Capturas de tela (gravam em `.preview/preview.png`, fora do controle de versão):
 
-## Compatibilidade
+```bash
+godot --path . -- --shot           # partida arcade em câmera lenta
+godot --path . -- --shot-campo     # campo todo
+godot --path . -- --shot-menu      # menu principal
+godot --path . -- --shot-modes     # seleção de modo
+godot --path . -- --shot-options   # opções
+godot --path . -- --shot-controls  # controles
+godot --path . -- --shot-credits   # créditos
+godot --path . -- --shot-pause     # pausa
+godot --path . -- --shot-result    # fim de partida
+godot --path . -- --shot-eventos   # letreiro de eventos no céu (cenário forçado)
+godot --path . -- --shot-defesa    # goleiro segurando a bola (cenário forçado)
+godot --path . -- --shot-gif       # 40 quadros em .preview/frames para montar um GIF
+```
 
-O projeto declara e é testado na **Godot 4.6** (a versão disponível no ambiente de
-desenvolvimento e no CI: 4.6.3). A documentação anterior citava 4.6 em alguns lugares e o
-`project.godot` declarava 4.7 em outros; agora tudo aponta para 4.6. A 4.7.2 sugerida na
-issue não foi verificada aqui, então não é exigida por enquanto.
+Ferramentas de depuração: **F3** liga o overlay de diagnóstico (limites do campo, estado
+físico, vaga de formação, alvo da IA, temporizadores e modificadores ativos) e **F6** roda a
+cena aberta — `main.tscn`, `scenes/dev/ui_gallery.tscn` ou `scenes/dev/sandbox.tscn`. Guia
+completo com breakpoints, monitores e profiler em [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
-## Licença
+## 8. Assets e créditos
 
-**Pendente de decisão do proprietário.** O repositório ainda não tem um arquivo `LICENSE`, e
-este trabalho não escolhe uma licença por conta própria. Enquanto não houver decisão, trate o
-código como "todos os direitos reservados". Nenhum asset de terceiros foi adicionado, então a
-escolha fica livre (MIT/Apache-2.0 para o código são as opções mais simples). Veja
+| Item | Origem | Licença |
+| --- | --- | --- |
+| Efeitos sonoros e ambiência (`assets/audio/*.wav`) | gravações do Freesound, recortadas por `tools/build_audio.py` | CC0 1.0 |
+| Modelos e materiais 3D (`assets/models/*.glb`) | gerados por `tools/blender/` | mesma do repositório |
+| Texturas e céu HDR (`assets/textures`, `assets/sky`) | pacotes CC0 (ver [`ASSET_LICENSES.md`](ASSET_LICENSES.md)) | CC0 |
+| Estádio, torcida, jogadores, bola, UI e tipografia da interface | código do projeto (`scripts/`) | mesma do repositório |
+
+Autores, links e o uso de cada som estão em [`docs/AUDIO_ASSETS.md`](docs/AUDIO_ASSETS.md);
+a tabela completa de licenças, em [`ASSET_LICENSES.md`](ASSET_LICENSES.md).
+
+## 9. Contribuição
+
+Fluxo Gitflow + gitmoji, hook de mensagem de commit e checklist de PR estão em
+[`CONTRIBUTING.md`](CONTRIBUTING.md). Resumo:
+
+```bash
+git config core.hooksPath _githooks
+git switch -c feature/minha-ideia develop
+# ... commits no formato "✨ feat(escopo): descrição no imperativo"
+```
+
+Antes de abrir o pull request, rode `--import` e as quatro suítes headless listadas acima. Se
+mexer em áudio, regere os WAV com `tools/build_audio.py` e atualize
+[`docs/AUDIO_ASSETS.md`](docs/AUDIO_ASSETS.md). Issues e PRs são bem-vindos; descreva o
+comportamento observado, o esperado e como reproduzir.
+
+## 10. Licença
+
+O repositório **não tem arquivo `LICENSE`**: até que o proprietário escolha uma licença, o
+código deve ser tratado como **todos os direitos reservados**. Os assets de terceiros usados
+no jogo são CC0 (domínio público) e não impõem condição sobre o código — veja
 [`ASSET_LICENSES.md`](ASSET_LICENSES.md).
 
-## Roadmap
+## Documentação
 
-- Humanoide articulado no Blender + ragdoll real (`PhysicalBoneSimulator3D`), como protótipo
-  isolado antes de substituir o corpo atual.
-- Áudio por evento (hoje há uma vinheta única) e gritos da torcida por time.
-- Multiplayer online (fora de escopo por enquanto).
-- Modos extras: primeiro a 5, sobrevivência, treino de chute.
-- Presets de exportação para Windows e Linux.
-
-## Contribuindo
-
-Gitflow + gitmoji em [`CONTRIBUTING.md`](CONTRIBUTING.md). Antes de abrir PR, rode os três
-testes headless. Assets e licenças em [`ASSET_LICENSES.md`](ASSET_LICENSES.md); regras de
-design em [`docs/GDD.md`](docs/GDD.md); histórico em [`CHANGELOG.md`](CHANGELOG.md).
+- [`docs/GDD.md`](docs/GDD.md) — design: pilares, mecânicas, eventos e regras.
+- [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — ambiente, arquitetura, debug e receitas.
+- [`docs/AUDIO_ASSETS.md`](docs/AUDIO_ASSETS.md) — procedência e licença de cada som.
+- [`CHANGELOG.md`](CHANGELOG.md) — histórico de versões.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — fluxo de branches, commits e revisão.

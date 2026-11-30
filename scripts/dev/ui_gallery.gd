@@ -12,10 +12,12 @@ extends Node3D
 @onready var hud: Hud = $Hud
 @onready var menu: MenuScreen = $Menu
 @onready var stadium: Stadium = $Stadium
+@onready var sky: SkyEvents = $SkyEvents
 
 
 func _ready() -> void:
 	stadium.build(null)
+	sky.setup($Camera)
 	_build_help()
 	_fill_hud()
 
@@ -34,11 +36,7 @@ func _fill_hud() -> void:
 	hud.set_clock(73.0)
 	hud.set_mode_label("GALERIA DE UI")
 	hud.set_hint("0 volta para o HUD  ·  1..7 trocam a tela  ·  ESC volta ao menu")
-	hud.show_banner("PERNAS GIGANTES", "PREPARE-SE  2.4s", Color("#a3e635"), 0.0)
-	hud.set_active_events([
-		{"title": "PERNAS GIGANTES", "color": Color("#a3e635"), "time_left": 7.5, "duration": 11.0},
-		{"title": "GRAVIDADE LUNAR", "color": Color("#a5b4fc"), "time_left": 4.0, "duration": 10.0},
-	])
+	sky.show_active("PERNAS GIGANTES + GRAVIDADE LUNAR", 7.5, 0.68, Color("#a3e635"))
 
 
 ## n = 0 mostra o HUD; 1..7 mostram as telas do menu.
@@ -46,8 +44,10 @@ func show_screen(n: int) -> void:
 	if n == 0:
 		menu.hide_all()
 		hud.set_ui_visible(true)
+		_fill_hud()
 		return
 	hud.set_ui_visible(false)
+	sky.clear()
 	match n:
 		1:
 			menu.show_main()

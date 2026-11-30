@@ -17,7 +17,8 @@ func _init(g: Node = null) -> void:
 func apply() -> void:
 	super()
 	if game.has_method("sfx_play"):
-		game.sfx_play("squeak", -6.0, 1.1)
+		# encolher tem som de "passou voando": queminho curto, não bipe
+		game.sfx_play("whoosh", -9.0, 1.75)
 	for p in game.players:
 		p.add_modifier(id, {
 			"size": 0.55,
