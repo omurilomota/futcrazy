@@ -39,6 +39,15 @@ const KEYS_P1 := {
 	"kick": [KEY_SPACE],
 	"tackle": [KEY_SHIFT],
 }
+# MEMES BR sempre-ligados (durante o jogo, não anunciados). Texto próprio curto, sem cópia protegida.
+const MEMES_BR := [
+	"EITA!", "CALMA AÍ!", "SAI FORA!", "QUE ISSO?!", "AI, AI, AI!", "OXI!", "NEGATIVO!",
+	"QUE PORRA É ESSA?", "MENTIRA!", "FOI UM TRAMPOLIM!", "FOI EMPURRADO!", "GOLAÇO!",
+	"MILAGRE!", "TÁ PAGO!", "VAMO QUE VAMO!", "BRABO!", "POW!", "BOOM!", "WHAM!",
+	"PANCADA!", "KO!", "LEVANTA!", "GOL CONTRA!", "VAR?!", "ARBITRAGEM!", "SÉRIO?",
+	"MANCADA!", "QUE GOLPE!", "DE BOA!", "GG!", "F!", "HM...",
+]
+
 const KEYS_P2 := {
 	"left": [KEY_LEFT],
 	"right": [KEY_RIGHT],
@@ -66,7 +75,7 @@ var clock := Cfg.MATCH_TIME
 var trampoline := false
 var brawl := false
 
-var stats := {"kicks": 0, "tackles": 0, "hits": 0, "goals": 0}
+var stats := {"kicks": 0, "tackles": 0, "hits": 0, "goals": 0, "cards": 0, "bandages": 0, "ambulance": 0}
 
 var shake := 0.0
 var smoke := false
@@ -87,6 +96,8 @@ var _layout_mode := 0
 var _human_teams: Array = [0]
 var _switch_cd := 0.0
 var _stuck_t := 0.0
+var _hitstop_until_ms := 0
+var _hitstop_prev_scale := 1.0
 
 var _smoke_t := 0.0
 var _smoke_stage := 0
@@ -339,6 +350,9 @@ func start_match(new_mode := MODE_ARCADE) -> void:
 
 	events.enabled = true
 	events.reset()
+	if mode == MODE_ARCADE and not smoke and not smoke_campo:
+		events.min_gap = 8.0
+		events.max_gap = 12.0
 	_apply_layout(mode)
 	controlled = _initial_controlled()
 	_reassign_control()
@@ -597,7 +611,7 @@ func _check_ball_stuck(delta: float) -> void:
 			_stuck_t = 0.0
 			return
 	_stuck_t += delta
-	if _stuck_t < 6.0:
+	if _stuck_t < 4.0:
 		return
 	_stuck_t = 0.0
 	ball.global_position = Vector3(0.0, 3.0, 0.0)
@@ -632,6 +646,7 @@ func _on_goal(team_id: int) -> void:
 	excite(1.0)
 	sfx.play("goal", -2.0)
 	spawn_dust(ball.global_position, col, 16.0, 1.5)
+	hud.meme("É GOL!" if randf() < 0.5 else "GOLAÇO!")
 	ball.freeze = true
 	ball.linear_velocity = Vector3.ZERO
 	# eventos NÃO são cancelados no gol: no modo campo todo eles sobrevivem ao kickoff
@@ -651,6 +666,7 @@ func _reset_positions() -> void:
 		p.stun_left = 0.0
 		p.kick_cd_left = 0.0
 		p.tackle_cd_left = 0.0
+		p._kick_latch = false
 		p._squash = 0.0
 		p._tilt_time = 0.0
 		p._prev_vy = 0.0
@@ -722,6 +738,16 @@ func sfx_play(id: String, vol_db := 0.0, pitch := 1.0) -> void:
 		sfx.play(id, vol_db, pitch)
 
 
+## Hitstop/freeze-frame curto pra dar impacto (congela física ~1-2 frames reais).
+func hitstop(sec: float) -> void:
+	if sec <= 0.0:
+		return
+	if _hitstop_until_ms == 0:
+		_hitstop_prev_scale = Engine.time_scale
+	_hitstop_until_ms = Time.get_ticks_msec() + int(sec * 1000.0)
+	Engine.time_scale = 0.0001
+
+
 func on_kick(_p: Player, power: float) -> void:
 	stats["kicks"] += 1
 	shake = maxf(shake, 0.1 + power * 0.008)
@@ -733,20 +759,124 @@ func on_kick(_p: Player, power: float) -> void:
 func on_whiff(_p: Player) -> void:
 	shake = maxf(shake, 0.05)
 	sfx_play("whoosh", -14.0, 1.15)
+	meme_flash("AI... ERROU!")
+
+
+## Dispara um meme BR aleatório (efêmero, sempre-ligado, não anuncia). Amostrado pra não poluir.
+func meme_flash(forced := "") -> void:
+	if hud == null:
+		return
+	if forced != "":
+		hud.meme(forced)
+		return
+	if randf() < 0.4:
+		hud.meme(MEMES_BR.pick_random())
 
 
 func on_tackle(p: Player) -> void:
 	stats["tackles"] += 1
 	sfx_play("whoosh", -7.0, 0.85)
 	spawn_dust(p.global_position + Vector3(0.0, -0.3, 0.0), Color("#dbe7cf"), 8.0, 1.0)
+	meme_flash()
 
 
-func on_hit(_attacker: Player, target: Player, _power: float) -> void:
+func on_hit(attacker: Player, target: Player, power: float) -> void:
 	stats["hits"] += 1
 	shake = maxf(shake, 0.45)
 	excite(0.8)
 	sfx_play("hit", -3.0, 0.9 + randf() * 0.25)
 	spawn_dust(target.global_position, Color("#f2e6c9"), 12.0, 1.2)
+	hud.flash("PANCADA!", Color("#fde68a"), 0.5)
+	meme_flash("PANCADA!" if randf() < 0.5 else "")
+	apply_injury(target, power)
+	# entrada dura / excesso de força -> cartão amarelo
+	if power >= 55.0 or brawl:
+		give_card(attacker)
+	# KO longo -> ambulância (reanima via _stand_up ao acabar o stun)
+	if target.stun_left >= 0.85:
+		ambulance(target)
+
+
+## Cartão amarelo: suspensão curta. 2º amarelo = vermelho (suspensão longa). NÃO remove o jogador.
+func give_card(p: Player) -> void:
+	if p == null:
+		return
+	p.cards += 1
+	stats["cards"] += 1
+	p.stun(1.5 if p.cards >= 2 else 0.8)
+	if p.cards >= 2:
+		hud.flash("CARTÃO VERMELHO!", Color("#ef4444"), 1.2)
+		hud.meme("EXPULSO!")
+	else:
+		hud.flash("CARTÃO AMARELO!", Color("#facc15"), 1.0)
+		hud.meme("FALTA!")
+
+
+## Machucado leve. NÃO quebra física; reverte sozinho.
+func apply_injury(p: Player, power: float) -> void:
+	if p == null or power < 30.0:
+		return
+	p.injure(3.0)
+	# dropa uma bandagem no local (pickup pra curar)
+	spawn_bandage(p.global_position + Vector3(0.0, 0.6, 0.0))
+
+
+## Pickup de bandagem (Area3D); tocar = curar. Sem quebrar física nem players.size().
+func spawn_bandage(pos: Vector3) -> void:
+	var a := Area3D.new()
+	a.name = "Bandage"
+	a.collision_layer = 0
+	a.collision_mask = 2
+	a.monitorable = false
+	var mesh := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.35, 0.12, 0.35)
+	mesh.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("#4ade80")
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.material_override = m
+	a.add_child(mesh)
+	var col := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(0.5, 0.5, 0.5)
+	col.shape = bs
+	a.add_child(col)
+	add_child(a)
+	a.global_position = pos
+	a.body_entered.connect(func(b: Node3D) -> void:
+		if b is Player and is_instance_valid(b):
+			bandage(b)
+			a.queue_free()
+	)
+
+
+## Bandagem/curativo (chamável por pickup/ambulância/evento).
+func bandage(p: Player) -> void:
+	if p == null:
+		return
+	p.bandage()
+	stats["bandages"] += 1
+	hud.meme("BANDAGEM!")
+
+
+func apply_bandage_timer(p: Player, seconds: float) -> void:
+	if seconds <= 0.0:
+		return
+	var t := get_tree().create_timer(seconds)
+	t.timeout.connect(func() -> void:
+		if is_instance_valid(p):
+			if p.has_modifier("injury"):
+				stats["bandages"] += 1
+			p.bandage()
+	)
+
+
+## Ambulância-lite: KO longo. Sinaliza + conta; reanima via `_stand_up`.
+func ambulance(p: Player) -> void:
+	stats["ambulance"] += 1
+	hud.flash("AMBULÂNCIA!", Color("#f8fafc"), 0.8)
+	hud.meme("AMBULÂNCIA!")
 
 
 # ---------------------------------------------------------------- frame
@@ -754,6 +884,10 @@ func on_hit(_attacker: Player, target: Player, _power: float) -> void:
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
+
+	if _hitstop_until_ms != 0 and Time.get_ticks_msec() >= _hitstop_until_ms:
+		Engine.time_scale = _hitstop_prev_scale
+		_hitstop_until_ms = 0
 
 	if shake > 0.01:
 		shake = move_toward(shake, 0.0, delta * 2.6)
