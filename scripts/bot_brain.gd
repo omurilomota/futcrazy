@@ -8,15 +8,18 @@ extends RefCounted
 
 var role := "field"
 var slot_x := 0.0
+## Dificuldade 1.0 = normal; menor = bot menos atrapalhado/menos agressivo; maior = mais afiado.
+var skill := 1.0
 
 var _jitter := 0.0
 var _jitter_t := 0.0
 var _panic_t := 0.0
 
 
-func _init(new_role := "field", new_slot := 0.0) -> void:
+func _init(new_role := "field", new_slot := 0.0, new_skill := 1.0) -> void:
 	role = new_role
 	slot_x = new_slot
+	skill = new_skill
 
 
 func think(p: Player, ball: Ball, delta: float) -> void:
@@ -75,7 +78,7 @@ func _think_field(p: Player, ball: Ball, delta: float) -> void:
 	_jitter_t -= delta
 	if _jitter_t <= 0.0:
 		_jitter_t = randf_range(0.6, 1.6)
-		_jitter = randf_range(-1.0, 1.0)
+		_jitter = randf_range(-0.5, 0.5) * (1.0 / maxf(skill, 0.1))
 	_panic_t = maxf(0.0, _panic_t - delta)
 
 	var d := Vector2(bx - px, ball.global_position.y - p.global_position.y).length()
@@ -90,10 +93,10 @@ func _think_field(p: Player, ball: Ball, delta: float) -> void:
 		# formação acompanha a bola (time inteiro sobe e desce junto)
 		target_x = clampf(slot_x + bx * 0.5, -h + 1.4, h - 1.4)
 
-	var drift := clampf((target_x - px) * 2.0 + _jitter * 0.3, -1.0, 1.0)
+	var drift := clampf((target_x - px) * 2.0 + _jitter * 0.15, -1.0, 1.0)
 	# às vezes o bot se atrapalha e trava por um instante (comédia + jogabilidade)
 	if _panic_t > 0.0:
-		drift *= 0.2
+		drift *= 0.3
 
 	p.input_move = drift
 	if absf(drift) > 0.08:
@@ -106,12 +109,12 @@ func _think_field(p: Player, ball: Ball, delta: float) -> void:
 	if ball.global_position.y > p.global_position.y + 1.25 and d < 3.6 and p.is_grounded():
 		p.want_jump = true
 
-	var tackle_chance := 0.02 if (p.game.brawl or p.team == 0 and d < 1.6) else 0.004
+	var tackle_chance := (0.02 if (p.game.brawl or p.team == 0 and d < 1.6) else 0.01) * skill
 	if randf() < tackle_chance:
 		p.want_tackle = true
 
-	if randf() < 0.0007:
-		_panic_t = randf_range(0.25, 0.6)
+	if randf() < 0.0003 / maxf(skill, 0.1):
+		_panic_t = randf_range(0.15, 0.4)
 
 
 ## Só o jogador de linha mais perto da bola do time persegue; os outros mantêm posição.
