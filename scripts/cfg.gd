@@ -15,9 +15,9 @@ const GOAL_DEPTH := 1.5          ## profundidade da rede
 const GOAL_HALF_W := 1.25        ## meia largura da boca do gol em Z (só visual/colisão)
 const BALL_RADIUS := 0.32
 
-const MATCH_TIME := 120.0        ## duração da partida em segundos
-const START_COUNTDOWN := 3.0
-const GOAL_PAUSE := 2.0
+const MATCH_TIME := 90.0         ## duração da partida em segundos
+const START_COUNTDOWN := 1.5
+const GOAL_PAUSE := 1.2
 
 const TEAM_A_NAME := "AZUL"
 const TEAM_A_COLOR := Color("#3b82f6")

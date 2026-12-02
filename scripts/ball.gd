@@ -5,7 +5,7 @@ extends RigidBody3D
 ## Eventos alteram a bola via add_modifier()/remove_modifier().
 
 const MIN_RADIUS := 0.32
-const MAX_SPEED := 36.0
+const MAX_SPEED := 44.0
 
 var game: Node
 var modifiers: Dictionary = {}

@@ -13,14 +13,14 @@ const BASE_TORSO_H := 1.0
 const BASE_LEG_LEN := 0.5
 const BASE_MASS := 10.0
 
-const BASE_SPEED := 7.2
+const BASE_SPEED := 8.5
 const JUMP_SPEED := 9.6
-const KICK_CD := 0.30
+const KICK_CD := 0.25
 const KICK_RANGE := 1.55
-const KICK_POWER := 9.0
+const KICK_POWER := 12.0
 const KICK_LIFT := 0.5
-const TACKLE_CD := 0.85
-const TACKLE_SPEED := 13.0
+const TACKLE_CD := 0.6
+const TACKLE_SPEED := 15.0
 const TACKLE_WINDOW := 0.28
 const SHOVE_IMPULSE := 45.0
 
@@ -63,6 +63,7 @@ var want_tackle := false
 # estado de ação
 var grounded := false
 var stun_left := 0.0
+var cards := 0
 var kick_cd_left := 0.0
 var tackle_cd_left := 0.0
 var tackle_window := 0.0
@@ -74,6 +75,7 @@ var _cur_h := 0.0
 var _cur_r := BASE_RADIUS
 var _prev_vy := 0.0
 var _jump_latch := false
+var _kick_latch := false
 var _squash := 0.0
 var _run_phase := 0.0
 var _tilt_time := 0.0
@@ -501,7 +503,7 @@ func _move(delta: float) -> void:
 	var speed: float = BASE_SPEED * get_stat("speed")
 	var steer := get_stat("steer")
 	var target := input_move * speed
-	var accel := (62.0 if grounded else 18.0) * steer
+	var accel := (75.0 if grounded else 22.0) * steer
 
 	var v := linear_velocity
 	v.x = move_toward(v.x, target, accel * delta)
@@ -524,15 +526,19 @@ func _move(delta: float) -> void:
 
 
 func _act() -> void:
-	if want_kick:
-		_kick()
+	# um chute por toque: precisa soltar pra chutar de novo (sem machine-gun de passes)
+	if want_kick and not _kick_latch:
+		if _kick():
+			_kick_latch = true
+	if not want_kick or brain != null:
+		_kick_latch = false
 	if want_tackle:
 		_tackle()
 
 
-func _kick() -> void:
+func _kick() -> bool:
 	if kick_cd_left > 0.0 or game == null or game.ball == null:
-		return
+		return false
 	kick_cd_left = KICK_CD * get_stat("kick_cd")
 	kick_anim = 1.0
 	_squash = 0.1
@@ -543,7 +549,7 @@ func _kick() -> void:
 	if to.length() > reach:
 		if game.has_method("on_whiff"):
 			game.on_whiff(self)
-		return
+		return false
 
 	var dir_x := facing
 	if role == "gk":
@@ -556,8 +562,12 @@ func _kick() -> void:
 	ball.squash(0.35)
 	# recuo: chutar forte desequilibra quem chutou
 	apply_central_impulse(-direction * power * 0.06)
+	# impacto: hitstop curto (congela 1-2 frames) pra "pancada", não "passe"
+	if game.has_method("hitstop"):
+		game.hitstop(0.05)
 	if game.has_method("on_kick"):
 		game.on_kick(self, power)
+	return true
 
 
 func _tackle() -> void:
@@ -605,6 +615,8 @@ func _check_hits() -> void:
 		other_player.stun(0.9 if in_brawl else 0.4)
 		tackle_window = 0.0
 		_squash = 0.18
+		if game.has_method("hitstop"):
+			game.hitstop(0.04)
 		if game.has_method("on_hit"):
 			game.on_hit(self, other_player, power)
 		return
@@ -660,6 +672,21 @@ func _bounce_if_trampoline() -> void:
 func stun(seconds: float) -> void:
 	stun_left = maxf(stun_left, seconds)
 	_flail_t = 0.0
+
+
+## Machucado temporário (não muda física permanente; `clear()`/`bandage()` reverte).
+func injure(seconds := 3.0) -> void:
+	add_modifier("injury", {"speed": 0.6, "steer": 0.7, "wobble": 1.4})
+	if game != null and game.has_method("apply_bandage_timer"):
+		game.apply_bandage_timer(self, seconds)
+	elif seconds > 0.0:
+		stun(minf(seconds, 0.25))
+
+
+## Bandagem/curativo: remove o machucado.
+func bandage() -> void:
+	remove_modifier("injury")
+	stun_left = minf(stun_left, 0.1)
 
 
 func is_gk() -> bool:
