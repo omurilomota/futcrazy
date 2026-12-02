@@ -22,10 +22,10 @@ const KICK_LIFT := 0.5
 const TACKLE_CD := 0.85
 const TACKLE_SPEED := 13.0
 const TACKLE_WINDOW := 0.28
-const SHOVE_IMPULSE := 70.0
+const SHOVE_IMPULSE := 45.0
 
-const UPRIGHT_K := 120.0
-const UPRIGHT_C := 14.0
+const UPRIGHT_K := 200.0
+const UPRIGHT_C := 18.0
 
 var game: Node
 var team := 0
@@ -78,6 +78,7 @@ var _squash := 0.0
 var _run_phase := 0.0
 var _tilt_time := 0.0
 var _flail_t := 0.0
+var _kickoff_grace := 0.0
 
 var rig: Node3D
 var torso_mesh: MeshInstance3D
@@ -424,6 +425,7 @@ func _physics_process(delta: float) -> void:
 	tackle_cd_left = maxf(0.0, tackle_cd_left - delta)
 	tackle_window = maxf(0.0, tackle_window - delta)
 	kick_anim = maxf(0.0, kick_anim - delta * 4.5)
+	_kickoff_grace = maxf(0.0, _kickoff_grace - delta)
 
 	var vy := linear_velocity.y
 	var was_grounded := grounded
@@ -431,9 +433,9 @@ func _physics_process(delta: float) -> void:
 	_prev_vy = vy
 
 	# aterrissagem: squash + tropeço em queda feia
-	if grounded and not was_grounded and _prev_vy < -6.0:
+	if grounded and not was_grounded and _prev_vy < -6.0 and _kickoff_grace <= 0.0:
 		_squash = 0.2
-		if _prev_vy < -13.0:
+		if _prev_vy < -18.0:
 			stun(0.3)
 		if game != null and game.has_method("spawn_dust"):
 			game.spawn_dust(global_position + Vector3(0.0, -_cur_h * 0.5 + 0.06, 0.0), Color("#dbe7cf"), clampf(-_prev_vy * 0.9, 5.0, 16.0), clampf(-_prev_vy * 0.06, 0.7, 1.4))
@@ -507,9 +509,9 @@ func _move(delta: float) -> void:
 
 	if absf(input_move) > 0.1:
 		facing = signf(input_move)
-		if grounded:
+		if grounded and _kickoff_grace <= 0.0:
 			# inclina o corpo na direção da corrida: cambaleio de graça
-			apply_torque(Vector3(0.0, 0.0, -input_move * 2.6 * get_stat("wobble")))
+			apply_torque(Vector3(0.0, 0.0, -input_move * 1.5 * get_stat("wobble")))
 
 	if want_jump and grounded and not _jump_latch:
 		v = linear_velocity
@@ -553,7 +555,7 @@ func _kick() -> void:
 	ball.apply_central_impulse(direction * power + Vector3.UP * power * KICK_LIFT)
 	ball.squash(0.35)
 	# recuo: chutar forte desequilibra quem chutou
-	apply_central_impulse(-direction * power * 0.16)
+	apply_central_impulse(-direction * power * 0.06)
 	if game.has_method("on_kick"):
 		game.on_kick(self, power)
 
@@ -570,7 +572,7 @@ func _tackle() -> void:
 	var v := linear_velocity
 	v.x = facing * TACKLE_SPEED * get_stat("speed")
 	linear_velocity = v
-	apply_torque(Vector3(0.0, 0.0, -facing * 35.0))
+	apply_torque(Vector3(0.0, 0.0, -facing * 20.0))
 	_squash = 0.14
 	if game.has_method("on_tackle"):
 		game.on_tackle(self)
@@ -600,7 +602,7 @@ func _check_hits() -> void:
 
 		var power: float = SHOVE_IMPULSE * get_stat("kick_power") * (2.0 if in_brawl else 1.0)
 		other_player.apply_central_impulse(dir * power)
-		other_player.stun(1.2 if in_brawl else 0.7)
+		other_player.stun(0.9 if in_brawl else 0.4)
 		tackle_window = 0.0
 		_squash = 0.18
 		if game.has_method("on_hit"):
@@ -619,7 +621,7 @@ func _balance(delta: float) -> void:
 	apply_torque(Vector3(0.0, 0.0, -tilt * UPRIGHT_K - angular_velocity.z * UPRIGHT_C))
 	if absf(tilt) > 0.9:
 		_tilt_time += delta
-		if _tilt_time > 0.5:
+		if _tilt_time > 0.5 and _kickoff_grace <= 0.0:
 			_stand_up()
 	else:
 		_tilt_time = 0.0
@@ -637,7 +639,7 @@ func _stand_up() -> void:
 	global_rotation = Vector3(0.0, e.y, 0.0)
 	angular_velocity = Vector3.ZERO
 	var v := linear_velocity
-	v.y = maxf(v.y, 4.2)
+	v.y = maxf(v.y, 2.5)
 	linear_velocity = v
 	_squash = -0.18
 	_tilt_time = 0.0

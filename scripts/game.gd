@@ -643,7 +643,7 @@ func _on_goal(team_id: int) -> void:
 func _reset_positions() -> void:
 	for p in players:
 		p.freeze = false
-		p.global_position = Vector3(p.home_x, 2.2, 0.0)
+		p.global_position = Vector3(p.home_x, p.height() * 0.5 + 0.02, 0.0)
 		p.global_rotation = Vector3.ZERO
 		p.linear_velocity = Vector3.ZERO
 		p.angular_velocity = Vector3.ZERO
@@ -651,6 +651,11 @@ func _reset_positions() -> void:
 		p.stun_left = 0.0
 		p.kick_cd_left = 0.0
 		p.tackle_cd_left = 0.0
+		p._squash = 0.0
+		p._tilt_time = 0.0
+		p._prev_vy = 0.0
+		p._flail_t = 0.0
+		p._kickoff_grace = 0.4
 
 	ball.freeze = false
 	ball.global_position = Vector3(0.0, 1.6, 0.0)
