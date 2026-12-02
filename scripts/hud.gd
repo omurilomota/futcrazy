@@ -9,6 +9,7 @@ var banner_title: Label
 var banner_sub: Label
 var message: Label
 var hint: Label
+var meme_label: Label
 
 var root: Control
 var mode_label: Label
@@ -20,6 +21,7 @@ var _message_dur := 1.0
 var _flash_time := 0.0
 var _flash_dur := 1.0
 var _flash_strength := 0.0
+var _meme_time := 0.0
 
 
 func _ready() -> void:
@@ -55,6 +57,11 @@ func _ready() -> void:
 	hint.offset_bottom = -10.0
 	hint.text = ""
 	root.add_child(hint)
+
+	# canal separado de MEMES BR sempre-ligados, durante o jogo (não anuncia evento)
+	meme_label = _make(root, 30, 300.0, 44.0, Color("#fde68a"))
+	meme_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	meme_label.modulate.a = 0.0
 
 	mode_label = Label.new()
 	mode_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -141,6 +148,15 @@ func clear_message() -> void:
 	_message_time = 0.0
 
 
+## Meme BR sempre-ligado, DURANTE o jogo; efêmero; NÃO anuncia evento; canal próprio.
+func meme(text: String, seconds := 1.1) -> void:
+	if meme_label == null or text == "":
+		return
+	meme_label.text = text
+	meme_label.modulate.a = 1.0
+	_meme_time = seconds
+
+
 ## Pisca a tela inteira na cor do time (usado no gol).
 func flash_screen(color: Color, strength := 0.4) -> void:
 	_flash_strength = clampf(strength, 0.0, 1.0)
@@ -154,6 +170,12 @@ func _process(delta: float) -> void:
 		_banner_time -= delta
 		if _banner_time <= 0.0:
 			clear_banner()
+
+	if _meme_time > 0.0:
+		_meme_time -= delta
+		meme_label.modulate.a = clampf(_meme_time / 0.35, 0.0, 1.0)
+		if _meme_time <= 0.0:
+			meme_label.text = ""
 
 	if _message_time > 0.0:
 		_message_time -= delta
