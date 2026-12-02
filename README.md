@@ -43,8 +43,12 @@ Requisitos: Godot 4.6, renderer GL Compatibility.
 | Reiniciar | `R` | — |
 | Sair para o menu | `ESC` no fim, `ENTER` na pausa | — |
 
-Partida de 2 minutos. Chutar forte empurra quem chutou; pancada derruba e atordoa; o corpo
-é a piada.
+Partida de 1 minuto e 30 segundos. Chutar forte tem **impacto** (hitstop, tremor, som, recuo,
+1 chute por toque; **não** parece passe) e empurra quem chutou; **pancada** derruba e atordoa;
+kickoff limpo; corpo mais estável (mas ainda tomba); o corpo é a piada.
+**Pancada criativa:** feedback, **cartão amarelo/vermelho**, **machucado** + **bandagem**, **ambulância**.
+**Memes BR sempre ligados, durante o jogo** (não anunciados, canal próprio, texto curto próprio).
+**Anúncios reduzidos:** só evento que muda regra avisa; `warn_time` menor; canais separados.
 
 ## Eventos
 

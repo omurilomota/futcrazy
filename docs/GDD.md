@@ -31,9 +31,9 @@ restantes mantêm formação deslocada pela bola; o mais próximo da bola perseg
 
 ## Core loop
 
-1. Partida de 2 minutos, gol em qualquer lado, kickoff com contagem.
+1. Partida de 1 minuto e 30 segundos, gol em qualquer lado, kickoff com contagem + kickoff limpo.
 2. Correr, pular, chutar, dar carrinho. Tudo por física: chutar forte empurra quem chutou.
-3. A cada 10–16 s um evento é avisado (`⚠ PREPARE-SE`) e ativado por ~10 s.
+3. A cada 10–16 s um evento que muda regra é avisado (`⚠ PREPARE-SE`, `warn_time` ~1.2 s) e ativado por ~10 s; anúncios reduzidos + canais separados; **memes BR sempre ligados, durante o jogo, não anunciados**.
 4. Combos (35%) fazem dois eventos ao mesmo tempo; o evento continua valendo após o gol.
 5. Gol → banner, flash, tremor, kickoff. Fim do tempo → vencedor, `R` revanche, `ESC` menu.
 
