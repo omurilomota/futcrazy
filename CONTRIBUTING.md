@@ -1,5 +1,13 @@
 # Contribuindo
 
+Antes de qualquer coisa: leia [`docs/DIRECAO.md`](docs/DIRECAO.md). O FutCrazy é um jogo de
+futebol **ridículo de propósito** — comédia física, colisão exagerada, IA engraçadamente
+incompetente. Mudanças que troquem isso por realismo, formação tática rígida ou "mais um
+sistema de futebol" são recusadas, por mais bem feitas que sejam.
+
+Resumo dos três critérios: (1) aumenta a diversão? (2) preserva a identidade cômica?
+(3) melhora a experiência sem eliminar a imprevisibilidade?
+
 Projeto usa **Gitflow** + **Gitmoji**. O hook `_githooks/commit-msg` valida a mensagem.
 
 ## Setup (uma vez por clone)
@@ -70,17 +78,51 @@ Formato: `<emoji> <tipo>(escopo): descrição no imperativo, minúscula, sem pon
 | 🔥 | chore | remoção de código |
 | 🚀 | chore | release |
 
-Escopos usados: `player`, `ball`, `bot`, `eventos`, `hud`, `menu`, `audio`, `fx`, `stadium`, `game`, `git`, `docs`.
+Escopos usados: `player`, `ball`, `bot`, `eventos`, `hud`, `skyevent`, `menu`, `audio`, `fx`,
+`stadium`, `game`, `git`, `docs`.
 
 ## Qualidade mínima antes de abrir PR
 
 ```bash
-godot --headless --path . -- --smoke
+godot --headless --path . --import          # reimporta assets novos
+godot --headless --path . -- --smoke        # arcade: eventos, gol, modo 2P
+godot --headless --path . -- --smoke-campo  # campo todo: 5x5, goleiros, posse, letreiro
+godot --headless --path . -- --smoke-fisica # física: impactos, stun, travas XZ
+godot --headless --path . -- --smoke-ui     # telas, persistência, teclas, migração, áudio
 ```
 
-Se mexer em `tools/gen_audio.py`, regere e versione os sons:
+O CI (`.github/workflows/ci.yml`) roda exatamente esses passos na Godot 4.7.2. Se algum
+teste falhar, corrija a causa — não relaxe a verificação.
+
+Se mexer em áudio, regere e versione os sons e atualize `docs/AUDIO_ASSETS.md`:
 
 ```bash
-python3 tools/gen_audio.py
+python3 -m pip install numpy soundfile
+python3 tools/build_audio.py            # recorta as gravações CC0 em assets/audio
 godot --headless --path . --import
 ```
+
+Som novo só entra se a gravação for CC0 (ou equivalente) e estiver registrada com autor,
+link e licença. Se não houver gravação adequada, deixe a ação sem som.
+
+## Onde mexer
+
+| Quero mudar... | Arquivo |
+| --- | --- |
+| cores, tipografia, caixas | `scripts/ui/ui_theme.gd` |
+| menu, modos, opções, controles, pausa, resultado | `scripts/ui/menu.gd` |
+| placar, cronômetro, mensagens de tela | `scripts/ui/hud.gd` |
+| letreiro de eventos no céu | `scripts/sky_events.gd` |
+| uma opção nova | `scripts/settings.gd` (+ linha em `menu.gd`) |
+| regra de partida, estados, gols | `scripts/game.gd` |
+| física e ações do jogador | `scripts/player.gd` |
+| um evento | `scripts/events/` + `POOL` em `event_manager.gd` |
+| ajustar a UI sem jogar | `scenes/dev/ui_gallery.tscn` (F6) |
+| entrar direto no 5x5 | `scenes/dev/sandbox.tscn` (F6) |
+
+Antes de caçar no código, [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) tem a árvore de nós
+da cena principal, os autoloads, como rodar cenas isoladas, breakpoints úteis e receitas de
+debug (colisões, monitores, profiler).
+
+Não adicione opção que não funcione nem botão decorativo: a tela de opções é contrato com
+quem joga.
