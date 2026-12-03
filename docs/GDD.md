@@ -60,7 +60,7 @@ profundidade (laterais em ±8 m) e Y é altura. Diagonal não é mais rápida qu
 
 ## Core loop
 
-1. Partida de 2 minutos (1 ou 3 nas opções), gol em qualquer lado, kickoff com contagem.
+1. Partida de 2 minutos (1 ou 3 nas opções), gol em qualquer lado, kickoff com contagem + kickoff limpo.
 2. Correr, pular, chutar, dar carrinho. Tudo por física: chutar forte empurra quem chutou.
 3. A cada 12–18 s um evento é avisado (`PREPARE-SE`, 2,4 s) e ativado por 8–10 s.
 4. Combos (22%) fazem dois eventos ao mesmo tempo; o evento continua valendo após o gol.
@@ -133,6 +133,7 @@ Partida
 
 Durante a pausa o relógio, a física e os eventos param; o áudio continua no estado em que
 estava (sem loop de tensão). Nenhuma tela sobrepõe a outra: cada `_open()` esconde as demais.
+
 
 ## Pilares
 

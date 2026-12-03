@@ -42,6 +42,8 @@ var slot := Vector2.ZERO
 ## Só serve para depuração (o overlay desenha o alvo e o rótulo).
 var intent := "formação"
 var target := Vector2.ZERO
+## Dificuldade 1.0 = normal; menor = bot menos atrapalhado/menos agressivo; maior = mais afiado.
+var skill := 1.0
 
 var _jitter := 0.0
 var _jitter_t := 0.0
@@ -57,9 +59,10 @@ var _kick_gate := 0.0
 var _cache := [0.0, 0.0, false, false, false, false, 1.0]
 
 
-func _init(new_role := "field", new_slot := Vector2.ZERO) -> void:
+func _init(new_role := "field", new_slot := Vector2.ZERO, new_skill := 1.0) -> void:
 	role = new_role
 	slot = new_slot
+	skill = new_skill
 
 
 func think(p: Player, ball: Ball, delta: float) -> void:
@@ -239,7 +242,7 @@ func _think_field(p: Player, ball: Ball, delta: float) -> void:
 	_jitter_t -= delta
 	if _jitter_t <= 0.0:
 		_jitter_t = randf_range(0.6, 1.6)
-		_jitter = randf_range(-1.0, 1.0)
+		_jitter = randf_range(-0.5, 0.5) * (1.0 / maxf(skill, 0.1))
 	_panic_t = maxf(0.0, _panic_t - delta)
 
 	var skill: float = SKILL[Settings.bot_difficulty()]
@@ -309,7 +312,7 @@ func _think_field(p: Player, ball: Ball, delta: float) -> void:
 	drift += Vector2.ZERO if wide else Vector2(_jitter * 0.12, 0.0)
 	# às vezes o bot se atrapalha e trava por um instante (comédia + jogabilidade)
 	if _panic_t > 0.0:
-		drift *= 0.2
+		drift *= 0.3
 
 	p.input_move = drift.x
 	p.input_move_z = drift.y if wide else 0.0

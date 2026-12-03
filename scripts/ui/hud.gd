@@ -16,6 +16,8 @@ var feed: EventFeed
 var mode_label: Label
 var hint: Label
 var message: Label
+## Canal próprio de MEMES BR sempre-ligados, durante o jogo (não anuncia evento).
+var meme_label: Label
 
 var _plate: Control
 var _team_a: Label
@@ -29,6 +31,7 @@ var _message_dur := 1.0
 var _flash_time := 0.0
 var _flash_dur := 0.5
 var _flash_strength := 0.0
+var _meme_time := 0.0
 
 
 func _ready() -> void:
@@ -43,6 +46,7 @@ func _ready() -> void:
 	_build_message()
 	_build_mode_chip()
 	_build_hint()
+	_build_meme()
 
 	feed = EventFeed.new()
 	feed.name = "EventFeed"
@@ -172,6 +176,22 @@ func _build_hint() -> void:
 	bar.add_child(hint)
 
 
+func _build_meme() -> void:
+	# canal separado de MEMES BR sempre-ligados, durante o jogo (não anuncia evento)
+	meme_label = UiTheme.banner_text(44)
+	meme_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	meme_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	meme_label.set_anchors_preset(Control.PRESET_CENTER)
+	meme_label.offset_left = -520.0
+	meme_label.offset_right = 520.0
+	meme_label.offset_top = 96.0
+	meme_label.offset_bottom = 180.0
+	meme_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	meme_label.modulate.a = 0.0
+	meme_label.text = ""
+	root.add_child(meme_label)
+
+
 # -------------------------------------------------------------------- API
 
 func set_score(a: int, b: int) -> void:
@@ -216,6 +236,15 @@ func clear_message() -> void:
 	_message_time = 0.0
 
 
+## Meme BR sempre-ligado, DURANTE o jogo; efêmero; NÃO anuncia evento; canal próprio.
+func meme(text: String, seconds := 1.1) -> void:
+	if meme_label == null or text == "":
+		return
+	meme_label.text = text
+	meme_label.modulate.a = 1.0
+	_meme_time = seconds
+
+
 func set_ui_visible(v: bool) -> void:
 	if root != null:
 		root.visible = v
@@ -233,6 +262,12 @@ func flash_screen(color: Color, strength := 0.4) -> void:
 # ---------------------------------------------------------------- processo
 
 func _process(delta: float) -> void:
+	if _meme_time > 0.0 and meme_label != null:
+		_meme_time -= delta
+		meme_label.modulate.a = clampf(_meme_time / 0.35, 0.0, 1.0)
+		if _meme_time <= 0.0:
+			meme_label.text = ""
+
 	if _message_time > 0.0:
 		_message_time -= delta
 		message.modulate.a = clampf(_message_time / maxf(_message_dur * 0.5, 0.01), 0.0, 1.0)

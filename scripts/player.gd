@@ -39,8 +39,8 @@ const TACKLE_SPEED := Pace.TACKLE_SPEED
 const TACKLE_WINDOW := Pace.TACKLE_WINDOW
 const SHOVE_IMPULSE := Pace.SHOVE_IMPULSE
 
-const UPRIGHT_K := 120.0
-const UPRIGHT_C := 14.0
+const UPRIGHT_K := 200.0
+const UPRIGHT_C := 18.0
 
 ## Limiares (em impulso) que decidem o estado depois de uma pancada.
 const IMPACT_WOBBLE := Pace.IMPACT_WOBBLE
@@ -114,6 +114,8 @@ var falls := 0
 var down_time := 0.0
 var uncontrolled_time := 0.0
 var hard_recoveries := 0
+## Cartões recebidos (amarelo/vermelho); métrica de eventos, não altera a física.
+var cards := 0
 var kick_cd_left := 0.0
 var tackle_cd_left := 0.0
 var catch_cd_left := 0.0
@@ -128,12 +130,16 @@ var _cur_r := BASE_RADIUS
 var _prev_vy := 0.0
 var _jump_latch := false
 var _jump_hold := false
+## Um chute por toque: precisa soltar o botão pra chutar de novo.
+var _kick_latch := false
 var _squash := 0.0
 var _run_phase := 0.0
 var _flail_t := 0.0
 var _idle_t := 0.0
 var _idle_phase := 0.0
 var _celebrate_t := 0.0
+## Janela curta após o kickoff sem cambaleio nem "levantada" automática.
+var _kickoff_grace := 0.0
 
 var rig: Node3D
 var torso_mesh: MeshInstance3D
@@ -818,6 +824,7 @@ func _physics_process(delta: float) -> void:
 	tackle_window = maxf(0.0, tackle_window - delta)
 	kick_anim = maxf(0.0, kick_anim - delta * 4.5)
 	_celebrate_t = maxf(0.0, _celebrate_t - delta)
+	_kickoff_grace = maxf(0.0, _kickoff_grace - delta)
 
 	var vy := linear_velocity.y
 	var was_grounded := grounded
@@ -866,6 +873,9 @@ func _landing_feedback(was_grounded: bool) -> void:
 	if not grounded or was_grounded or _prev_vy >= -6.0:
 		return
 	_squash = 0.2
+	# no kickoff não tropeça nem cambaleia por um tombo de entrada
+	if _kickoff_grace > 0.0:
+		return
 	if _prev_vy < -13.0:
 		impact(IMPACT_WOBBLE * 0.7)
 	if game != null and game.has_method("spawn_dust"):
@@ -963,7 +973,7 @@ func _move(delta: float) -> void:
 				facing = signf(face_dir.x)
 		elif absf(move.x) > 0.12:
 			facing = signf(move.x)
-		if grounded:
+		if grounded and _kickoff_grace <= 0.0:
 			# inclina o corpo na direção da corrida: cambaleio de graça
 			var lean_axis := Vector3(-move.y, 0.0, move.x).normalized()
 			apply_torque(lean_axis * -2.6 * move.length() * get_stat("wobble"))
@@ -988,8 +998,12 @@ func _move(delta: float) -> void:
 func _act() -> void:
 	if want_catch:
 		_try_catch()
-	if want_kick:
-		_kick()
+	# um chute por toque: precisa soltar pra chutar de novo (sem machine-gun de passes)
+	if want_kick and not _kick_latch:
+		if _kick():
+			_kick_latch = true
+	if not want_kick or brain != null:
+		_kick_latch = false
 	if want_tackle:
 		_tackle()
 
@@ -1049,9 +1063,9 @@ func end_hold() -> void:
 	holding_ball = false
 
 
-func _kick() -> void:
+func _kick() -> bool:
 	if holding_ball or kick_cd_left > 0.0 or game == null or game.ball == null:
-		return
+		return false
 	kick_cd_left = KICK_CD * get_stat("kick_cd")
 	kick_anim = 1.0
 	_squash = 0.1
@@ -1062,7 +1076,7 @@ func _kick() -> void:
 	if to.length() > reach:
 		if game.has_method("on_whiff"):
 			game.on_whiff(self)
-		return
+		return false
 
 	var direction := face_dir
 	var flat := Vector3(to.x, 0.0, to.z)
@@ -1075,9 +1089,13 @@ func _kick() -> void:
 	ball.apply_central_impulse(direction * power + Vector3.UP * power * KICK_LIFT)
 	ball.squash(0.35)
 	# recuo: chutar forte desequilibra quem chutou
-	apply_central_impulse(-direction * power * 0.16)
+	apply_central_impulse(-direction * power * 0.06)
+	# impacto: hitstop curto (congela 1-2 frames) pra "pancada", não "passe"
+	if game.has_method("hitstop"):
+		game.hitstop(0.05)
 	if game.has_method("on_kick"):
 		game.on_kick(self, power)
+	return true
 
 
 func _tackle() -> void:
@@ -1131,6 +1149,8 @@ func _check_hits() -> void:
 		other_player.knock_reaction()
 		tackle_window = 0.0
 		_squash = 0.18
+		if game.has_method("hitstop"):
+			game.hitstop(0.04)
 		if game.has_method("on_hit"):
 			game.on_hit(self, other_player, power)
 		return
@@ -1159,7 +1179,7 @@ func _balance(delta: float) -> void:
 
 	if grounded:
 		_apply_upright_torque(UPRIGHT_K * authority, UPRIGHT_C * (0.7 + authority))
-		if stance == Stance.OFF_BALANCE and _tilt_angle() > 1.35:
+		if stance == Stance.OFF_BALANCE and _tilt_angle() > 1.35 and _kickoff_grace <= 0.0:
 			# tombou de vez: vira uma queda curta em vez de ficar deitado sem controle
 			_enter_down(0.55)
 	else:
@@ -1358,6 +1378,8 @@ func reset_for_kickoff(pos: Vector3) -> void:
 	kick_cd_left = 0.0
 	tackle_cd_left = 0.0
 	catch_cd_left = 0.0
+	_kick_latch = false
+	_kickoff_grace = 0.4
 	var toward_center := -signf(pos.x) if absf(pos.x) > 0.05 else goal_dir
 	face_dir = Vector3(toward_center, 0.0, 0.0)
 	facing = toward_center
@@ -1371,6 +1393,21 @@ func celebrate(seconds := 1.6) -> void:
 
 func is_celebrating() -> bool:
 	return _celebrate_t > 0.0
+
+
+## Machucado temporário (não muda física permanente; `clear()`/`bandage()` reverte).
+func injure(seconds := 3.0) -> void:
+	add_modifier("injury", {"speed": 0.6, "steer": 0.7, "wobble": 1.4})
+	if game != null and game.has_method("apply_bandage_timer"):
+		game.apply_bandage_timer(self, seconds)
+	elif seconds > 0.0:
+		stun(minf(seconds, 0.25))
+
+
+## Bandagem/curativo: remove o machucado.
+func bandage() -> void:
+	remove_modifier("injury")
+	stun_left = minf(stun_left, 0.1)
 
 
 func is_gk() -> bool:
